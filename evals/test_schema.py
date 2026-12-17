@@ -142,11 +142,37 @@ class CheckReview(unittest.TestCase):
             self.assertEqual(len(check_review.check_text(text)), 2, (opening, inner))
 
     def test_a_line_that_only_looks_like_a_fence_opens_none(self):
-        # A backtick fence's info string holds no backtick, and a fence is indented 3 spaces at most.
+        # A backtick fence's info string holds no backtick, so a line that starts with a code span opens no fence.
         after = "\n## Review Verdict\n- **Verdict:** REQUEST_CHANGES\n- **Confidence:** MEDIUM\n"
-        for line in ("  ```` ``` ```` line as content.", "    ```", "``` a `span` here"):
+        for line in ("  ```` ``` ```` line as content.", "``` a `span` here"):
             text = f"## Findings\n- **Evidence:** the template reads\n{line}\n{after}"
             self.assertEqual(len(check_review.check_text(text)), 2, line)
+
+    def test_fences_in_list_items_are_skipped(self):
+        quote = "- **Confidence:** MEDIUM\n"
+        for opening, indent in (("  - ```", "    "), ("10. ```", "    "), ("-\t```", "\t"), ("  ```", "  ")):
+            text = V2 + f"\n## Notes\n- DL-002 reads:\n{opening}\n{indent}{quote}{indent}```\n"
+            self.assertEqual(check_review.check_text(text, kind="review"), [], opening)
+
+    def test_a_close_at_another_indent_still_closes(self):
+        text = V2.replace("- **Verdict:** REQUEST-CHANGES", "- **Verdict:** REQUEST_CHANGES")
+        text = text.replace("## Review Verdict", "## Notes\n- Quote:\n  ```\n  - **Confidence:** MEDIUM\n    ```\n\n## Review Verdict")
+        self.assertEqual(len(check_review.check_text(text, kind="review")), 1)
+
+    def test_a_misread_fence_fails_closed(self):
+        # A fence that never closes hides the Review Verdict, and the check reports it instead of passing.
+        text = V2.replace("## Review Verdict", "## Notes\n````\n```\n\n## Review Verdict")
+        found = check_review.check_text(text, kind="review")
+        self.assertTrue(any("never closes" in v for v in found), found)
+        self.assertTrue(any("no ## Review Verdict section" in v for v in found), found)
+
+    def test_review_files_carry_the_required_fields(self):
+        self.assertEqual(check_review.check_text(V2, kind="review"), [])
+        for line in ("- **Schema:** adp-pr-review/2\n", "- **Counts:** MUST 1 / SHOULD 0 / QUESTION 0 / NIT 0\n",
+                     "- **Severity:** MUST\n"):
+            found = check_review.check_text(V2.replace(line, ""), kind="review")
+            self.assertEqual(len(found), 1, (line, found))
+            self.assertIn("field was found", found[0])
 
     def test_audit_log_checks_only_the_last_pointer(self):
         # An audit log holds older pointers and Decision Log entries in the older spellings, which stay on record.
@@ -158,7 +184,8 @@ class CheckReview(unittest.TestCase):
         copied = new.replace("REQUEST-CHANGES", "REQUEST_CHANGES").replace("MUST 1 / SHOULD 0 / QUESTION 0 / NIT 0", "must 1 / should 0 / question 0 / nit 0")
         with tempfile.TemporaryDirectory() as d:
             log = os.path.join(d, "audit-log.md")
-            for text, want in ((old + new, 0), (old + copied, 2)):
+            no_counts = new.replace("- **Counts:** MUST 1 / SHOULD 0 / QUESTION 0 / NIT 0\n", "")
+            for text, want in ((old + new, 0), (old + copied, 2), (old + no_counts, 1), ("## Decision Log\n", 1)):
                 with open(log, "w", encoding="utf8") as f:
                     f.write(text)
                 self.assertEqual(len(check_review.check_file(log)), want, text[-120:])
