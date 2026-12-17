@@ -147,6 +147,17 @@ class CheckReview(unittest.TestCase):
                 "\n## Review Verdict\n- **Verdict:** REQUEST_CHANGES\n- **Confidence:** MEDIUM\n")
         self.assertEqual(len(check_review.check_text(text)), 2)
 
+    def test_a_list_item_fence_ends_with_its_item(self):
+        # CommonMark ends a fence inside a list item when the item ends, even with no closing fence line.
+        unclosed = "- **Status:** OPEN\n- **Verification:** I ran the repro:\n  ```bash\n  python3 probe.py\n"
+        quote = "- **Evidence:** it reads\n  ```python\n  x = 1\n  ```\n"
+        card = V2.replace("- **Status:** OPEN\n", unclosed + "\n### [PR-COR-003] Second\n- **Severity:** should\n" + quote + "- **Status:** OPEN\n")
+        verdict = V2.replace("- **Status:** OPEN\n", unclosed).replace("- **Verdict:** REQUEST-CHANGES", "- **Verdict:** REQUEST_CHANGES")
+        ledger = V2.replace("- **Status:** OPEN\n", unclosed).replace("→ RESOLVED.**", "→ Resolved.**")
+        ledger = ledger.replace("The head fixes it.\n", "The head fixes it.\n" + quote)
+        for name, text in (("hidden card", card), ("hidden verdict", verdict), ("hidden ledger line", ledger)):
+            self.assertGreaterEqual(len(check_review.check_text(text)), 1, name)
+
     def test_audit_log_checks_only_the_last_pointer(self):
         # An audit log holds older pointers and Decision Log entries in the older spellings, which stay on record.
         old = ("## Decision Log\n\n### [DL-001] One\n- **Confidence:** MEDIUM\n- **Confidence basis:** DIRECT EVIDENCE — read\n\n"

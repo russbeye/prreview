@@ -14,7 +14,9 @@ A review quotes older records verbatim in fenced blocks, so we skip fenced lines
 A fence closes only with its own character, at least its own length, and nothing
 after it, as CommonMark reads it. So a quoted fence line of another kind stays content.
 A backtick fence's info string holds no backtick, so a wrapped line that starts with a
-code span opens no fence.
+code span opens no fence. A fence inside a list item ends when its item ends, at the
+first line indented less than the item's content column, as CommonMark reads it, even
+when no closing fence line follows.
 Given an audit-log.md, we check only its last "## Review findings" section, the
 pointer this round appended. The log's earlier sections stay on record as written.
 
@@ -32,6 +34,11 @@ COUNTS = re.compile(r"^MUST \d+ / SHOULD \d+ / QUESTION \d+ / NIT \d+")
 NONE = ("", "—", "-")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 POINTER = "## Review findings"
+ITEM = re.compile(r"^(\s*)([-*+]|\d+[.)])(\s+)")
+
+
+def indent(line):
+    return len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
 
 
 def rules(schema_path=SCHEMA):
@@ -67,15 +74,27 @@ def check_text(text, r=None):
     def bad(n, label, value, want):
         out.append(f"line {n}: {label}: {value[:80]!r} is not {want}")
 
-    fence = ""
+    # item_col is the content column of the list item that holds the current line, or 0.
+    # A fence opened inside an item records that column and ends where the item ends.
+    fence, fence_col, item_col = "", 0, 0
     for n, line in enumerate(text.splitlines(), 1):
         m = FENCE.match(line)
         if fence:
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
+            if fence_col and line.strip() and indent(line) < fence_col:
                 fence = ""
-            continue
+            else:
+                if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
+                    fence = ""
+                continue
+        if line.strip():
+            item = ITEM.match(line.expandtabs(4))
+            if item:
+                item_col = len(item.group(0))
+            elif indent(line) < item_col:
+                item_col = 0
         if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
             fence = m.group(1)
+            fence_col = item_col if item_col and indent(line) >= item_col else 0
             continue
         if line.startswith("## "):
             section = line[3:].strip()
