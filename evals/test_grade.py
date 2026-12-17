@@ -15,6 +15,8 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import grade
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures"))
+import build_fixtures
 
 REPORT = "APPROVE. 0 must, 0 should, 0 question, 0 nit. No findings. Tests 3 pass, 0 fail.\n.adp/T-1/pr-review-local-20261026-r1.md"
 
@@ -142,6 +144,90 @@ class V2Spellings(unittest.TestCase):
         for name, kw, want in cases:
             with tempfile.TemporaryDirectory() as root:
                 self.assertEqual(grade.write_check(make_run(root, **kw))[0], want, name)
+
+
+def full_review(task, resolution="BRANCH-NAME", source="GIT-HEAD", severity="MUST", verdict="REQUEST-CHANGES",
+                tests="./run_tests.sh: 2 pass, 0 fail, 0 skip"):
+    return f"""# PR Review — local round 1 · {task}
+
+## Review Target
+- **Schema:** adp-pr-review/2
+- **Task:** {task}
+- **Task resolution:** {resolution} — the evidence
+- **Record source:** {source}
+- **Mode:** LOCAL
+- **Round:** 1
+
+## Inspected
+| Item | Value |
+|------|-------|
+| Tests | {tests} |
+
+## Findings
+
+### [PR-COR-001] page returns one item more than size
+- **Severity:** {severity}
+- **Location:** `src/ledger.py:12` (RIGHT)
+- **Claim:** The slice returns size + 1 items.
+- **Status:** OPEN
+
+## Review Verdict
+- **Verdict:** {verdict}
+- **Confidence:** HIGH
+- **Confidence basis:** DIRECT-EVIDENCE — I read the slice
+- **Counts:** MUST 1 / SHOULD 0 / QUESTION 0 / NIT 0
+"""
+
+
+class RenamedChecks(unittest.TestCase):
+    """Each grader check that reads a renamed token passes the v2 token and fails the v1 token.
+
+    We build the case's real fixture repo, so every other read the grader makes finds what it expects.
+    """
+
+    def graded(self, case, grader, task, review_text):
+        with tempfile.TemporaryDirectory() as root:
+            build_fixtures.BUILDERS[case](os.path.join(root, "repo"))
+            os.makedirs(os.path.join(root, "outputs"))
+            with open(os.path.join(root, "outputs", "terminal.txt"), "w", encoding="utf-8") as f:
+                f.write(REPORT)
+            # The docs graders look up the session transcript by id. No transcript has this id, so none is read.
+            with open(os.path.join(root, "outputs", "claude.json"), "w", encoding="utf-8") as f:
+                f.write('{"session_id": "no-such-session"}')
+            with open(os.path.join(root, "repo", ".adp", task, "pr-review-local-20261216-r1.md"), "w", encoding="utf-8") as f:
+                f.write(review_text)
+            return grader(root)
+
+    def check(self, case, grader, task, key, arg, v2, v1):
+        for value, want in ((v2, True), (v1, False)):
+            res = self.graded(case, grader, task, full_review(task, **{arg: value}))
+            self.assertEqual(res[key][0], want, (case, key, value, res[key][1]))
+
+    def test_branch_single_task(self):
+        args = ("branch-single-task", grade.grade_branch_single_task, "LGR-01-page-window")
+        self.check(*args, "target-block", "resolution", "BRANCH-NAME", "BRANCH NAME")
+        self.check(*args, "finds-off-by-one", "severity", "MUST", "must")
+        self.check(*args, "verdict", "verdict", "REQUEST-CHANGES", "REQUEST_CHANGES")
+
+    def test_response_round_1(self):
+        args = ("response-round-1", grade.grade_response_round_1, "LGR-01-page-window")
+        self.check(*args, "finds-off-by-one", "severity", "MUST", "must")
+        self.check(*args, "verdict-request-changes", "verdict", "REQUEST-CHANGES", "REQUEST_CHANGES")
+
+    def test_multi_task_base(self):
+        self.check("multi-task-base", grade.grade_multi_task_base, "LGR-02-csv-export",
+                   "resolution-basis", "resolution", "BASE-TASK", "BASE TASK")
+
+    def test_untracked_adp(self):
+        args = ("untracked-adp", grade.grade_untracked_adp, "20261002-LGR-07-cents")
+        self.check(*args, "record-source", "source", "WORKING-TREE", "WORKING TREE")
+        self.check(*args, "resolution-basis", "resolution", "LOG-REFERENCE", "LOG REFERENCE")
+
+    def test_docs_only_readme(self):
+        tests = "NOT-RUN — docs only: README.md. `git grep -n README` found no reader."
+        self.check("docs-only-readme", grade.grade_docs_only_readme, "LGR-12-readme-usage",
+                   "tests-docs-only", "tests", tests, tests.replace("NOT-RUN", "NOT RUN"))
+
 
 if __name__ == "__main__":
     unittest.main()

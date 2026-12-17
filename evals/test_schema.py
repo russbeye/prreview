@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -125,6 +126,28 @@ class CheckReview(unittest.TestCase):
         text = V2.replace("- **Status:** OPEN\n", "- **Status:** OPEN\n" + prose)
         text += "\n## Notes\n- The prior round declares adp-pr-review/1 and says DIRECT EVIDENCE.\n"
         self.assertEqual(check_review.check_text(text), [])
+
+    def test_fenced_quote_is_not_flagged(self):
+        quote = "- **Confidence:** MEDIUM\n- **Confidence basis:** DIRECT EVIDENCE — the old entry\n"
+        for fence in ("```", "~~~"):
+            fenced = V2 + f"\n## Notes\nDL-002 reads:\n{fence}markdown\n{quote}{fence}\n"
+            self.assertEqual(check_review.check_text(fenced), [], fence)
+        self.assertEqual(len(check_review.check_text(V2 + "\n## Notes\n" + quote)), 2)
+
+    def test_audit_log_checks_only_the_last_pointer(self):
+        # An audit log holds older pointers and Decision Log entries in the older spellings, which stay on record.
+        old = ("## Decision Log\n\n### [DL-001] One\n- **Confidence:** MEDIUM\n- **Confidence basis:** DIRECT EVIDENCE — read\n\n"
+               "## Review findings — local round 1 (2026-10-10)\n- **Verdict:** REQUEST_CHANGES\n"
+               "- **Counts:** must 1 / should 0 / question 0 / nit 0\n\n")
+        new = ("## Review findings — local round 2 (2026-12-16)\n- **Verdict:** REQUEST-CHANGES\n"
+               "- **Counts:** MUST 1 / SHOULD 0 / QUESTION 0 / NIT 0\n")
+        copied = new.replace("REQUEST-CHANGES", "REQUEST_CHANGES").replace("MUST 1 / SHOULD 0 / QUESTION 0 / NIT 0", "must 1 / should 0 / question 0 / nit 0")
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "audit-log.md")
+            for text, want in ((old + new, 0), (old + copied, 2)):
+                with open(log, "w", encoding="utf8") as f:
+                    f.write(text)
+                self.assertEqual(len(check_review.check_file(log)), want, text[-120:])
 
     def test_letter_case_and_trailing_punctuation(self):
         line = "- **Confidence:** MED — one"

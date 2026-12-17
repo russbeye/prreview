@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the value tokens of prreview review files against the schema.
 
-Usage: check_review.py <review file>...
+Usage: check_review.py <review file or audit-log.md>...
 
 We run this on every review file the skill writes, before the summary prints.
 A reviewer that reads a round-1 file in the older spellings tends to copy its
@@ -9,6 +9,10 @@ tokens, and nothing else would catch that in a real review session. The schema
 holds the allowed values, so we read them from it and keep one definition of a
 valid token. The Counts form and the Tests row have no schema constraint, so we
 take those two forms from the record grammar in references/review-file-template.md.
+
+A review quotes older records verbatim in fenced blocks, so we skip fenced lines.
+Given an audit-log.md, we check only its last "## Review findings" section, the
+pointer this round appended. The log's earlier sections stay on record as written.
 
 Prints one line per violation and exits 1, or prints nothing and exits 0.
 """
@@ -22,6 +26,8 @@ FIELD = re.compile(r"^\s*[-*+]\s+\*\*([^*]+?):\*\*\s*(.*)$")
 LEDGER = re.compile(r"^\s*[-*+]\s+\*\*PR-[A-Z]+-\d+\s+CLOSED\s+\d{4}-\d{2}-\d{2}\s*→\s*(\S+?)\.?\*\*")
 COUNTS = re.compile(r"^MUST \d+ / SHOULD \d+ / QUESTION \d+ / NIT \d+")
 NONE = ("", "—", "-")
+FENCE = re.compile(r"^\s*(```|~~~)")
+POINTER = "## Review findings"
 
 
 def rules(schema_path=SCHEMA):
@@ -57,7 +63,13 @@ def check_text(text, r=None):
     def bad(n, label, value, want):
         out.append(f"line {n}: {label}: {value[:80]!r} is not {want}")
 
+    fenced = False
     for n, line in enumerate(text.splitlines(), 1):
+        if FENCE.match(line):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
         if line.startswith("## "):
             section = line[3:].strip()
             continue
@@ -98,7 +110,11 @@ def check_text(text, r=None):
 
 def check_file(path, r=None):
     with open(path, encoding="utf8") as f:
-        return check_text(f.read(), r)
+        text = f.read()
+    if os.path.basename(path) == "audit-log.md":
+        start = text.rfind("\n" + POINTER)
+        text = text[start + 1:] if start >= 0 else ""
+    return check_text(text, r)
 
 
 def main(paths):
@@ -113,5 +129,5 @@ def main(paths):
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        sys.exit("usage: check_review.py <review file>...")
+        sys.exit("usage: check_review.py <review file or audit-log.md>...")
     sys.exit(main(sys.argv[1:]))
