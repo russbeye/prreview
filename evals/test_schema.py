@@ -172,6 +172,13 @@ class CheckReview(unittest.TestCase):
         block = "- **Status:** OPEN\n-     **Verification:** I ran the repro:\n  ```bash\n  python3 probe.py\n"
         self.assertGreaterEqual(len(check_review.check_text(v1.replace("- **Status:** OPEN\n", block))), 1)
 
+    def test_a_marker_line_with_no_text_sets_the_column_one_past_it(self):
+        # CommonMark puts the content column one space past a marker whose line holds no text.
+        v1 = V2.replace("- **Verdict:** REQUEST-CHANGES", "- **Verdict:** REQUEST_CHANGES")
+        for spaces in (2, 4):
+            block = "- **Status:** OPEN\n-" + " " * spaces + "\n  ```bash\n  python3 probe.py\n"
+            self.assertGreaterEqual(len(check_review.check_text(v1.replace("- **Status:** OPEN\n", block))), 1, spaces)
+
     def test_audit_log_checks_only_the_last_pointer(self):
         # An audit log holds older pointers and Decision Log entries in the older spellings, which stay on record.
         old = ("## Decision Log\n\n### [DL-001] One\n- **Confidence:** MEDIUM\n- **Confidence basis:** DIRECT EVIDENCE — read\n\n"
