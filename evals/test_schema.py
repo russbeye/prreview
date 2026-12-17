@@ -134,6 +134,13 @@ class CheckReview(unittest.TestCase):
             self.assertEqual(check_review.check_text(fenced), [], fence)
         self.assertEqual(len(check_review.check_text(V2 + "\n## Notes\n" + quote)), 2)
 
+    def test_an_inner_fence_line_does_not_close_the_block(self):
+        # A fence closes only with its own character and at least its own length, as CommonMark reads it.
+        after = "\n- **Verdict:** REQUEST_CHANGES\n- **Confidence:** MEDIUM\n"
+        for opening, inner in (("~~~", "```"), ("````", "```"), ("```", "~~~"), ("````", "```python")):
+            text = f"## Notes\n{opening}\nquoted prose\n{inner}\n{opening}\n\n## Review Verdict{after}"
+            self.assertEqual(len(check_review.check_text(text)), 2, (opening, inner))
+
     def test_audit_log_checks_only_the_last_pointer(self):
         # An audit log holds older pointers and Decision Log entries in the older spellings, which stay on record.
         old = ("## Decision Log\n\n### [DL-001] One\n- **Confidence:** MEDIUM\n- **Confidence basis:** DIRECT EVIDENCE — read\n\n"
