@@ -45,7 +45,7 @@ with [ADP](https://github.com/russbeye/auditable-dev-protocol) first.
 4. Read the two lines that Claude prints:
 
    ```
-   REQUEST_CHANGES. 1 must, 2 should, 0 question, 1 nit. PR-SEC-003: token compare is not constant-time. Tests 212 pass, 0 fail.
+   REQUEST-CHANGES. 1 must, 2 should, 0 question, 1 nit. PR-SEC-003: token compare is not constant-time. Tests 212 pass, 0 fail.
    .adp/ZUP-C1-ci-test-runner/pr-review-PR12-20261012-r2.md
    ```
 
@@ -108,18 +108,18 @@ follow the two lines. It is not part of the report.
 
 | Verdict | When you get it |
 |---------|-----------------|
-| `REQUEST_CHANGES` | At least one `must` finding is open. |
-| `COMMENT` | No `must` finding is open, and at least one `should` or `question` is open. |
-| `APPROVE` | Only `nit` findings are open, or no findings are open. |
+| `REQUEST-CHANGES` | At least one `MUST` finding is open. |
+| `COMMENT` | No `MUST` finding is open, and at least one `SHOULD` or `QUESTION` is open. |
+| `APPROVE` | Only `NIT` findings are open, or no findings are open. |
 
 ### Severity
 
 | Severity | What it means for you |
 |----------|-----------------------|
-| `must` | A bug, a broken contract, a security issue, a data-loss risk, or a failing test. Fix it before you merge. |
-| `should` | A real risk that has evidence behind it, but is not a clear blocker. |
-| `question` | The code supports a concern, and one fact or decision settles it. The finding names that fact. |
-| `nit` | Optional cleanup. |
+| `MUST` | A bug, a broken contract, a security issue, a data-loss risk, or a failing test. Fix it before you merge. |
+| `SHOULD` | A real risk that has evidence behind it, but is not a clear blocker. |
+| `QUESTION` | The code supports a concern, and one fact or decision settles it. The finding names that fact. |
+| `NIT` | Optional cleanup. |
 
 ### Finding ids
 
@@ -155,12 +155,19 @@ The file has these sections:
 | Notes | The limits of the review, and concerns that did not become findings. |
 | Review Verdict | The verdict, its confidence, the counts, the findings that need your decision, and the same summary line that the terminal prints. |
 
-Each finding gives its confidence as HIGH, MEDIUM, or LOW. It also says where that confidence
+Each finding gives its confidence as HIGH, MED, or LOW. It also says where that confidence
 comes from: evidence that Claude saw, a convention in your code, or something that you told Claude.
+
+A review file names its format in the **Schema** field. A new file says `adp-pr-review/2` and
+spells each value the way ADP logs do, such as MED, DIRECT-EVIDENCE, and REQUEST-CHANGES. Before
+each summary, Claude runs `scripts/check_review.py` on the file and fixes any value that breaks the
+schema. A file written before this format says `adp-pr-review/1` and uses the older spellings,
+such as MEDIUM, DIRECT EVIDENCE, and REQUEST_CHANGES. Claude still reads such a file as an earlier
+round, but the v2 schema rejects it.
 
 ## Answer a finding
 
-Sometimes you disagree with a finding, or you know the fact that a `question` asks for. Give your
+Sometimes you disagree with a finding, or you know the fact that a `QUESTION` asks for. Give your
 answer in the next round. Start each answer with `RESPONSE` and the finding id. You can send
 several answers in one command:
 
@@ -171,8 +178,8 @@ several answers in one command:
 Claude copies each answer word for word into the review file. Then the answer has one of these
 results:
 
-- A `question` closes when your answer settles it.
-- A `should` or a `must` closes only when Claude checks your claim against the code and finds it
+- A `QUESTION` closes when your answer settles it.
+- A `SHOULD` or a `MUST` closes only when Claude checks your claim against the code and finds it
   true. Your word alone does not close it.
 - An answer that asks Claude to accept a risk, or to leave a finding unfixed, closes nothing.
   Claude lists the finding under **Needs developer**.
@@ -242,7 +249,7 @@ Read the verdict on line 1 of its output, and the Confidence field under Review 
 review file that line 2 names. Then:
 - APPROVE with HIGH confidence: stop. The review passed.
 - Line 1 ends with "Needs developer": stop and tell me which findings need me.
-- REQUEST_CHANGES: fix the open findings, commit, push, and run the next round.
+- REQUEST-CHANGES: fix the open findings, commit, push, and run the next round.
 - COMMENT: fix the findings you agree with, commit, and push. In the next round, add
   RESPONSE <PR-ID>: <your answer and its evidence> to the command's prompt for each other open
   finding.
@@ -324,9 +331,15 @@ export PRREVIEW_MARKERS='⟦sc:[^⟧]*⟧
 ⟦lc:[^⟧]*⟧'
 ```
 
-Run `python3 evals/test_grade.py` to test the grader's marker handling. The test needs no eval
-runs and sets its own patterns, but an invalid `PRREVIEW_MARKERS` in your shell stops it when it
-imports the grader.
+Run `python3 evals/test_grade.py` to test the grader's marker handling and its spelling checks.
+The test needs no eval runs and sets its own patterns, but an invalid `PRREVIEW_MARKERS` in your
+shell stops it when it imports the grader.
+
+Run `python3 evals/test_schema.py` to test the schema's values and `scripts/check_review.py`, and
+`python3 evals/test_spelling.py` to find an older spelling left in the skill's own text. Run
+`python3 evals/test_fixtures.py` to check that every fixture audit log ends each phase with the gate
+slot that the installed ADP skill's `references/gate-slots.md` gives. It skips when the ADP skill is
+not installed.
 
 ## License
 

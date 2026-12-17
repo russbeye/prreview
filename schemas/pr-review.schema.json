@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "adp-pr-review/1",
+  "$id": "adp-pr-review/2",
   "title": "ADP PR Review",
-  "description": "The parsed shape of one pr-review-*.md file. The markdown file is the system of record; a consumer builds this object from its record grammar (references/review-file-template.md). Field values stay verbatim source text unless an enum constrains them.",
+  "description": "The parsed shape of one pr-review-*.md file. The markdown file is the system of record; a consumer builds this object from its record grammar (references/review-file-template.md). Field values stay verbatim source text unless an enum or a pattern constrains them. Each object property is the snake_case form of its field label, as in Carried open and carried_open. ADP mission control matches the H2 headings Review Target, Review Verdict, and Prior Findings exactly, so a consumer finds target, verdict, and prior_findings under those headings. scripts/check_review.py applies this schema's const, enums, and patterns to a written file.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -18,9 +18,10 @@
   ],
   "properties": {
     "schema": {
-      "const": "adp-pr-review/1"
+      "const": "adp-pr-review/2"
     },
     "target": {
+      "description": "The fields under ## Review Target.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -53,8 +54,8 @@
         },
         "record_source": {
           "enum": [
-            "GIT HEAD",
-            "WORKING TREE"
+            "GIT-HEAD",
+            "WORKING-TREE"
           ],
           "description": "Where the .adp/ record was read. Optional, because review files written before this field existed lack it."
         },
@@ -89,7 +90,9 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "The file name of round k-1. ADP mission control reads review file names with the same pattern (REVIEW_NAME in src/lib/adp-shell-lib.ts).",
+          "pattern": "^pr-review-(PR[0-9]+|local)-[0-9]{8}-r[0-9]+\\.md$"
         },
         "date": {
           "$ref": "#/$defs/date"
@@ -181,7 +184,7 @@
     },
     "prior_findings": {
       "type": "array",
-      "description": "Ledger lines under Prior Findings.",
+      "description": "Ledger lines under ## Prior Findings. ADP mission control reads each one with REVIEW_LEDGER in src/lib/adp-shell-lib.ts, which needs the outcome in capital letters.",
       "items": {
         "$ref": "#/$defs/ledgerLine"
       }
@@ -214,6 +217,7 @@
       }
     },
     "verdict": {
+      "description": "The fields under ## Review Verdict. ADP mission control reads Verdict, Confidence, Counts, Opened, Closed, and Carried open by those labels.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -229,7 +233,7 @@
       "properties": {
         "verdict": {
           "enum": [
-            "REQUEST_CHANGES",
+            "REQUEST-CHANGES",
             "COMMENT",
             "APPROVE"
           ]
@@ -317,14 +321,14 @@
     "confidence": {
       "enum": [
         "HIGH",
-        "MEDIUM",
+        "MED",
         "LOW"
       ]
     },
     "basisLine": {
       "type": "string",
       "description": "A basis word, an em dash, and one line of evidence.",
-      "pattern": "^(DIRECT EVIDENCE|INFERENCE FROM CONVENTION|DEVELOPER ASSERTION|BRANCH NAME|DIFF TOUCHES|LOG REFERENCE|BASE TASK)\\b"
+      "pattern": "^(DIRECT-EVIDENCE|INFERENCE-FROM-CONVENTION|DEVELOPER-ASSERTION|BRANCH-NAME|DIFF-TOUCHES|LOG-REFERENCE|BASE-TASK)\\b"
     },
     "location": {
       "type": "object",
@@ -393,10 +397,10 @@
         },
         "severity": {
           "enum": [
-            "must",
-            "should",
-            "question",
-            "nit"
+            "MUST",
+            "SHOULD",
+            "QUESTION",
+            "NIT"
           ]
         },
         "category": {
