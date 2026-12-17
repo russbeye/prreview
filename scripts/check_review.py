@@ -16,7 +16,9 @@ after it, as CommonMark reads it. So a quoted fence line of another kind stays c
 A backtick fence's info string holds no backtick, so a wrapped line that starts with a
 code span opens no fence. A fence inside a list item ends when its item ends, at the
 first line indented less than the item's content column, as CommonMark reads it, even
-when no closing fence line follows.
+when no closing fence line follows. We keep the content column of every item that still
+holds the current line, so a nested item does not drop the outer one. A lazy line, an
+unindented line that continues the paragraph above it, stays in its item too.
 Given an audit-log.md, we check only its last "## Review findings" section, the
 pointer this round appended. The log's earlier sections stay on record as written.
 
@@ -74,9 +76,11 @@ def check_text(text, r=None):
     def bad(n, label, value, want):
         out.append(f"line {n}: {label}: {value[:80]!r} is not {want}")
 
-    # item_col is the content column of the list item that holds the current line, or 0.
-    # A fence opened inside an item records that column and ends where the item ends.
-    fence, fence_col, item_col = "", 0, 0
+    # items holds the content column of each list item that still holds the current line,
+    # outermost first. A fence opened inside an item records the innermost column and ends
+    # where that item ends. in_para says the line above was paragraph text, which a lazy
+    # line may continue.
+    fence, fence_col, items, in_para = "", 0, [], False
     for n, line in enumerate(text.splitlines(), 1):
         m = FENCE.match(line)
         if fence:
@@ -86,15 +90,22 @@ def check_text(text, r=None):
                 if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
                     fence = ""
                 continue
-        if line.strip():
+        opens = bool(m) and not (m.group(1)[0] == "`" and "`" in m.group(2))
+        if not line.strip():
+            in_para = False
+        else:
             item = ITEM.match(line.expandtabs(4))
+            lazy = in_para and not item and not opens and not line.lstrip().startswith("#")
+            if not lazy:
+                col = len(item.group(1)) if item else indent(line)
+                while items and items[-1] > col:
+                    items.pop()
             if item:
-                item_col = len(item.group(0))
-            elif indent(line) < item_col:
-                item_col = 0
-        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+                items.append(len(item.group(0)))
+            in_para = not opens and not line.lstrip().startswith("#")
+        if opens:
             fence = m.group(1)
-            fence_col = item_col if item_col and indent(line) >= item_col else 0
+            fence_col = items[-1] if items else 0
             continue
         if line.startswith("## "):
             section = line[3:].strip()

@@ -158,6 +158,14 @@ class CheckReview(unittest.TestCase):
         for name, text in (("hidden card", card), ("hidden verdict", verdict), ("hidden ledger line", ledger)):
             self.assertGreaterEqual(len(check_review.check_text(text)), 1, name)
 
+    def test_a_nested_item_or_lazy_line_keeps_the_outer_item(self):
+        # The fence sits in the outer item after a nested item, or after a lazy paragraph line, and ends with it.
+        v1 = V2.replace("- **Verdict:** REQUEST-CHANGES", "- **Verdict:** REQUEST_CHANGES")
+        nested = "- **Status:** OPEN\n- **Verification:** I ran two steps:\n  - the repro, below\n  ```bash\n  python3 probe.py\n"
+        lazy = "- **Status:** OPEN\n- **Verification:** I ran\nthe repro:\n  ```bash\n  python3 probe.py\n"
+        for name, block in (("nested item", nested), ("lazy line", lazy)):
+            self.assertGreaterEqual(len(check_review.check_text(v1.replace("- **Status:** OPEN\n", block))), 1, name)
+
     def test_audit_log_checks_only_the_last_pointer(self):
         # An audit log holds older pointers and Decision Log entries in the older spellings, which stay on record.
         old = ("## Decision Log\n\n### [DL-001] One\n- **Confidence:** MEDIUM\n- **Confidence basis:** DIRECT EVIDENCE — read\n\n"
