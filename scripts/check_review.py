@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Check the value tokens of prreview review files against the schema.
+
+Usage: check_review.py <review file>...
+
+We run this on every review file the skill writes, before the summary prints.
+A reviewer that reads a round-1 file in the older spellings tends to copy its
+tokens, and nothing else would catch that in a real review session. The schema
+holds the allowed values, so we read them from it and keep one definition of a
+valid token. The Counts form and the Tests row have no schema constraint, so we
+take those two forms from the record grammar in references/review-file-template.md.
+
+Prints one line per violation and exits 1, or prints nothing and exits 0.
+"""
+import json
+import os
+import re
+import sys
+
+SCHEMA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "schemas", "pr-review.schema.json")
+FIELD = re.compile(r"^\s*[-*+]\s+\*\*([^*]+?):\*\*\s*(.*)$")
+LEDGER = re.compile(r"^\s*[-*+]\s+\*\*PR-[A-Z]+-\d+\s+CLOSED\s+\d{4}-\d{2}-\d{2}\s*→\s*(\S+?)\.?\*\*")
+COUNTS = re.compile(r"^MUST \d+ / SHOULD \d+ / QUESTION \d+ / NIT \d+")
+NONE = ("", "—", "-")
+
+
+def rules(schema_path=SCHEMA):
+    with open(schema_path, encoding="utf8") as f:
+        s = json.load(f)
+    target = s["properties"]["target"]["properties"]
+    d = s["$defs"]
+    return {
+        "schema": s["properties"]["schema"]["const"],
+        "basis": re.compile(d["basisLine"]["pattern"]),
+        "confidence": d["confidence"]["enum"],
+        "record_source": target["record_source"]["enum"],
+        "mode": target["mode"]["enum"],
+        "verdict": s["properties"]["verdict"]["properties"]["verdict"]["enum"],
+        "severity": d["finding"]["properties"]["severity"]["enum"],
+        "previous_round": re.compile(target["previous_round"]["pattern"]),
+        "outcome": d["ledgerLine"]["properties"]["outcome"]["enum"],
+    }
+
+
+def lead(value):
+    # A value may carry a note after its token, as in "MED — one contract was unreadable".
+    # We judge only the token, which is the part a reader matches.
+    word = value.split()[0] if value.split() else ""
+    return word.rstrip(".,;")
+
+
+def check_text(text, r=None):
+    r = r or rules()
+    out = []
+    section = ""
+
+    def bad(n, label, value, want):
+        out.append(f"line {n}: {label}: {value[:80]!r} is not {want}")
+
+    for n, line in enumerate(text.splitlines(), 1):
+        if line.startswith("## "):
+            section = line[3:].strip()
+            continue
+        if section == "Prior Findings" and re.match(r"^\s*[-*+]\s+\*\*PR-", line):
+            m = LEDGER.match(line)
+            if not m or m.group(1) not in r["outcome"]:
+                bad(n, "ledger line", line.strip(), f"a closure line with an outcome in {r['outcome']}")
+            continue
+        if section == "Inspected" and re.match(r"^\|\s*Tests\s*\|", line):
+            value = line.split("|")[2].strip()
+            if value.upper().startswith("NOT") and not value.startswith("NOT-RUN"):
+                bad(n, "Tests", value, "NOT-RUN")
+            continue
+        m = FIELD.match(line)
+        if not m:
+            continue
+        label, value = m.group(1).strip(), m.group(2).strip()
+        if label == "Schema" and value != r["schema"]:
+            bad(n, label, value, r["schema"])
+        elif label in ("Task resolution", "Confidence basis") and not r["basis"].match(value):
+            bad(n, label, value, f"led by a token that matches {r['basis'].pattern}")
+        elif label == "Confidence" and lead(value) not in r["confidence"]:
+            bad(n, label, value, f"one of {r['confidence']}")
+        elif label == "Record source" and lead(value) not in r["record_source"]:
+            bad(n, label, value, f"one of {r['record_source']}")
+        elif label == "Mode" and lead(value) not in r["mode"]:
+            bad(n, label, value, f"one of {r['mode']}")
+        elif label == "Verdict" and lead(value) not in r["verdict"]:
+            bad(n, label, value, f"one of {r['verdict']}")
+        elif label == "Severity" and lead(value) not in r["severity"]:
+            bad(n, label, value, f"one of {r['severity']}")
+        elif label == "Counts" and not COUNTS.match(value):
+            bad(n, label, value, "MUST <n> / SHOULD <n> / QUESTION <n> / NIT <n>")
+        elif label == "Previous round" and value not in NONE and not r["previous_round"].match(value.strip("`")):
+            bad(n, label, value, "a review file name or —")
+    return out
+
+
+def check_file(path, r=None):
+    with open(path, encoding="utf8") as f:
+        return check_text(f.read(), r)
+
+
+def main(paths):
+    r = rules()
+    failed = False
+    for p in paths:
+        for v in check_file(p, r):
+            print(f"{p}: {v}")
+            failed = True
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit("usage: check_review.py <review file>...")
+    sys.exit(main(sys.argv[1:]))

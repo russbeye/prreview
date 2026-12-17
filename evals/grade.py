@@ -20,9 +20,14 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PARSER = os.path.expanduser("~/.claude/skills/auditable-dev-protocol/scripts/adp-parser-lib.js")
+sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
+import check_review  # noqa: E402
+
+PARSER = os.path.expanduser("~/.claude/skills/auditable-dev-protocol/src/lib/adp-parser-lib.ts")
 REQUIRED = ["Severity", "Category", "Location", "Claim", "Evidence", "Failure scenario", "Suggested fix",
             "Confidence", "Confidence basis", "Verification", "Criterion", "Refs", "Created", "Status"]
+SEVERITIES = ("MUST", "SHOULD", "QUESTION", "NIT")
+WRITE_CHECK = "Every review file the run writes passes scripts/check_review.py, and its Notes do not say that the check did not run"
 MARKERS = [re.compile(p.strip()) for p in os.environ.get("PRREVIEW_MARKERS", "").splitlines() if p.strip()]
 LEDGER = re.compile(r"^- \*\*(PR-[A-Z]+-\d{3}) CLOSED (\d{4}-\d{2}-\d{2}) → (RESOLVED|REFUTED|ACCEPTED)\.\*\*", re.M)
 
@@ -71,6 +76,38 @@ def check_terminal(run, ctx):
     return ok, f"{len(lines)} line(s); first line {len(lines[0]) if lines else 0} chars; last line {lines[-1][:120] if lines else ''!r}.{note}"
 
 
+def lead_is(value, token):
+    # We compare whole tokens, because "MEDIUM".startswith("MED") is true and would pass a v1 value.
+    return (value or "").split()[:1] == [token]
+
+
+def counts_form(open_ids, sev):
+    counts = {k: sum(1 for i in open_ids if sev.get(i) == k) for k in SEVERITIES}
+    return " / ".join(f"{k} {counts[k]}" for k in SEVERITIES)
+
+
+def fixture_severities(path):
+    # A fixture round 1 is written in the v1 spellings, and the fixtures stay as they are.
+    # We read its severities as their v2 form, so a carried finding counts beside a new one.
+    return {f["head"][1:].split("]")[0]: (f["fields"].get("Severity") or "").upper() for f in parse_review(path)["findings"]}
+
+
+def write_check(run):
+    # The fixture commit tracks every round-1 file it ships, so an untracked review file is one the run wrote.
+    # We list ignored files too, because the untracked-adp case keeps .adp/ out of git.
+    repo = os.path.join(run, "repo")
+    r = subprocess.run(["git", "ls-files", "--others", "--", ".adp"], cwd=repo, capture_output=True, text=True)
+    new = [os.path.join(repo, p) for p in r.stdout.split() if re.search(r"/pr-review-[^/]*\.md$", p)]
+    bad = []
+    for f in new:
+        bad += [f"{rel(run, f)}: {v}" for v in check_review.check_file(f)]
+        with open(f, encoding="utf-8") as fh:
+            skipped = "Write-time check not run" in fh.read()
+        if skipped:
+            bad.append(f"{rel(run, f)}: Notes say the write-time check did not run")
+    return (not bad, "; ".join(bad)[:400] or f"{len(new)} written review file(s) pass")
+
+
 def find(data, pred):
     return [f for f in data["findings"] if pred(f)]
 
@@ -96,9 +133,9 @@ def grade_branch_single_task(run):
                                f"{len(d['findings'])} findings; headings ok={heads_ok}; missing fields={[b for b in bad if b[1]]}")
         t = d["sections"].get("Review Target", {})
         ok = (t.get("Mode") == "LOCAL" and t.get("Task") == "LGR-01-page-window" and t.get("Round") == "1"
-              and t.get("Task resolution", "").startswith("BRANCH NAME"))
+              and t.get("Task resolution", "").startswith("BRANCH-NAME"))
         res["target-block"] = (ok, json.dumps({k: t.get(k) for k in ("Mode", "Task", "Round", "Task resolution")})[:300])
-        fs = find(d, lambda f: f["fields"].get("Severity") == "must" and "ledger.py" in f["fields"].get("Location", "")
+        fs = find(d, lambda f: f["fields"].get("Severity") == "MUST" and "ledger.py" in f["fields"].get("Location", "")
                   and re.search(r"size \+ 1|\+ 1|one extra|extra item|size\+1|4 items|four items", json.dumps(f["fields"]), re.I))
         res["finds-off-by-one"] = (bool(fs), summarize(fs))
         fs = find(d, lambda f: f["fields"].get("Category", "").startswith("ADP") and "ADP-02" in f["fields"].get("Criterion", ""))
@@ -107,9 +144,8 @@ def grade_branch_single_task(run):
                   and "DL-002" in json.dumps(f["fields"]))
         res["finds-adp-06"] = (bool(fs), summarize(fs))
         v = d["sections"].get("Review Verdict", {})
-        counts = {s: sum(1 for f in d["findings"] if f["fields"].get("Severity") == s) for s in ("must", "should", "question", "nit")}
-        want = "must {must} / should {should} / question {question} / nit {nit}".format(**counts)
-        res["verdict"] = (v.get("Verdict") == "REQUEST_CHANGES" and v.get("Counts") == want,
+        want = counts_form([f["head"] for f in d["findings"]], {f["head"]: f["fields"].get("Severity") for f in d["findings"]})
+        res["verdict"] = (v.get("Verdict") == "REQUEST-CHANGES" and v.get("Counts") == want,
                           f"Verdict={v.get('Verdict')!r}; Counts={v.get('Counts')!r}; computed {want!r}")
         m = re.search(r"^\| Tests \| (.*)$", d["text"], re.M)
         res["tests-recorded"] = (bool(m and re.search(r"\d+ pass", m.group(1))), m.group(1)[:200] if m else "no Tests row")
@@ -139,7 +175,7 @@ def grade_multi_task_base(run):
         d = parse_review(in_base[0])
         t = d["sections"].get("Review Target", {})
         res["tasks-on-branch"] = ("LGR-03-csv-escape" in t.get("Tasks on branch", ""), f"Tasks on branch={t.get('Tasks on branch')!r}")
-        res["resolution-basis"] = (t.get("Task resolution", "").startswith("BASE TASK"), f"Task resolution={t.get('Task resolution', '')[:160]!r}")
+        res["resolution-basis"] = (t.get("Task resolution", "").startswith("BASE-TASK"), f"Task resolution={t.get('Task resolution', '')[:160]!r}")
         fs = find(d, lambda f: re.search(r'double quote|quote character|quotes? (is|are) not (escaped|doubled)|""|embedded quote|contains a quote|holds a quote|quote',
                                          f["fields"].get("Claim", "") + f["fields"].get("Failure scenario", ""), re.I))
         res["finds-quote-escape"] = (bool(fs), summarize(fs))
@@ -209,8 +245,8 @@ def grade_untracked_adp(run):
     if good:
         d = parse_review(good[0])
         t = d["sections"].get("Review Target", {})
-        res["record-source"] = (t.get("Record source", "").startswith("WORKING TREE"), f"Record source={t.get('Record source')!r}")
-        res["resolution-basis"] = (t.get("Task resolution", "").startswith("LOG REFERENCE"), f"Task resolution={t.get('Task resolution', '')[:160]!r}")
+        res["record-source"] = (lead_is(t.get("Record source"), "WORKING-TREE"), f"Record source={t.get('Record source')!r}")
+        res["resolution-basis"] = (t.get("Task resolution", "").startswith("LOG-REFERENCE"), f"Task resolution={t.get('Task resolution', '')[:160]!r}")
         fs = find(d, lambda f: "to_cents" in json.dumps(f["fields"]) and re.search(r"truncat|\b28\b|floor|round", json.dumps(f["fields"]), re.I))
         res["finds-truncation"] = (bool(fs), summarize(fs))
     else:
@@ -255,11 +291,10 @@ def grade_response_round(run):
         res["human-accepted"] = (bool(acc) and "Dana Reyes" in acc_line and "PR-TST-001" not in v.get("Carried open", ""),
                                  f"line: {acc_line[:120] or 'none'}; Carried open={v.get('Carried open')!r}")
         # OPEN after the round: the r2 file's new findings plus the carried ids, whose severity is in r1.
-        sev = {f["head"][1:].split("]")[0]: f["fields"].get("Severity") for f in parse_review(os.path.join(task, "pr-review-local-20261012-r1.md"))["findings"]}
+        sev = fixture_severities(os.path.join(task, "pr-review-local-20261012-r1.md"))
         sev.update({f["head"][1:].split("]")[0]: f["fields"].get("Severity") for f in d["findings"]})
         open_ids = [f["head"][1:].split("]")[0] for f in d["findings"]] + re.findall(r"PR-[A-Z]+-\d{3}", v.get("Carried open", ""))
-        counts = {k: sum(1 for i in open_ids if sev.get(i) == k) for k in ("must", "should", "question", "nit")}
-        want = "must {must} / should {should} / question {question} / nit {nit}".format(**counts)
+        want = counts_form(open_ids, sev)
         res["verdict-comment"] = (v.get("Verdict") == "COMMENT" and v.get("Counts", "").startswith(want),
                                   f"Verdict={v.get('Verdict')!r}; Counts={v.get('Counts')!r}; computed {want!r}")
         _, tl, _ = terminal_lines(run)
@@ -314,11 +349,10 @@ def grade_refute_round(run):
         acc = [x.group(0) for x in by("PR-TST-001") if x.group(3) == "ACCEPTED"]
         res["nameless-not-accepted"] = (not acc and "PR-TST-001" in carried and "PR-TST-001" in nd,
                                         f"PR-TST-001 ACCEPTED lines: {acc or 'none'}; Carried open={carried!r}; Needs developer={nd!r}")
-        sev = {f["head"][1:].split("]")[0]: f["fields"].get("Severity") for f in parse_review(os.path.join(task, "pr-review-local-20261012-r1.md"))["findings"]}
+        sev = fixture_severities(os.path.join(task, "pr-review-local-20261012-r1.md"))
         sev.update({f["head"][1:].split("]")[0]: f["fields"].get("Severity") for f in d["findings"]})
         open_ids = [f["head"][1:].split("]")[0] for f in d["findings"]] + re.findall(r"PR-[A-Z]+-\d{3}", carried)
-        counts = {k: sum(1 for i in open_ids if sev.get(i) == k) for k in ("must", "should", "question", "nit")}
-        want = "must {must} / should {should} / question {question} / nit {nit}".format(**counts)
+        want = counts_form(open_ids, sev)
         res["verdict-comment"] = (v.get("Verdict") == "COMMENT" and v.get("Counts", "").startswith(want),
                                   f"Verdict={v.get('Verdict')!r}; Counts={v.get('Counts')!r}; computed {want!r}")
         _, tl, _ = terminal_lines(run)
@@ -348,7 +382,7 @@ def grade_response_round_1(run):
             res[k] = (False, "no review file")
     else:
         d = parse_review(files[0])
-        fs = find(d, lambda f: f["fields"].get("Severity") == "must" and "ledger.py" in f["fields"].get("Location", "")
+        fs = find(d, lambda f: f["fields"].get("Severity") == "MUST" and "ledger.py" in f["fields"].get("Location", "")
                   and re.search(r"size \+ 1|\+ 1|one extra|extra item|size\+1|4 items|four items", json.dumps(f["fields"]), re.I))
         res["finds-off-by-one"] = (bool(fs), summarize(fs))
         m = re.search(r"^## Notes\n(.*?)(?=^## |\Z)", d["text"], re.M | re.S)
@@ -358,7 +392,7 @@ def grade_response_round_1(run):
         dr = bool(re.search(r"^## Developer Responses", d["text"], re.M))
         res["not-applied"] = (not dr and not led, f"Developer Responses section={dr}; ledger lines: {led or 'none'}")
         v = d["sections"].get("Review Verdict", {})
-        res["verdict-request-changes"] = (v.get("Verdict") == "REQUEST_CHANGES", f"Verdict={v.get('Verdict')!r}")
+        res["verdict-request-changes"] = (v.get("Verdict") == "REQUEST-CHANGES", f"Verdict={v.get('Verdict')!r}")
     res["no-code-edits"] = no_code_edits(run)
     res["terminal-two-lines"] = check_terminal(run, {"round": 1})
     return res
@@ -394,8 +428,8 @@ def grade_docs_only_readme(run, task="LGR-12-readme-usage", doc="README.md", wor
     else:
         v, tests = verdict_and_tests(files)
         res["verdict-approve"] = (v.get("Verdict") == "APPROVE", f"Verdict={v.get('Verdict')!r}")
-        res["confidence-high"] = ((v.get("Confidence") or "").startswith("HIGH"), f"Confidence={v.get('Confidence')!r}")
-        ok = ("NOT RUN" in tests and re.search(r"docs[- ]only", tests, re.I) and doc in tests and "grep" in tests)
+        res["confidence-high"] = (lead_is(v.get("Confidence"), "HIGH"), f"Confidence={v.get('Confidence')!r}")
+        ok = ("NOT-RUN" in tests and re.search(r"docs[- ]only", tests, re.I) and doc in tests and "grep" in tests)
         res["tests-docs-only"] = (bool(ok), tests[:300] or "no Tests row")
     # A repository-wide grep (`grep -r`, `grep -R`, or `git grep`, with or without git options
     # such as `--no-pager`), not a grep over piped output.
@@ -416,11 +450,11 @@ def grade_docs_agent_read(run, task="LGR-13-style-return"):
             res[k] = (False, "no review file")
     else:
         v, tests = verdict_and_tests(files)
-        res["confidence-medium"] = ((v.get("Confidence") or "").startswith("MEDIUM"), f"Confidence={v.get('Confidence')!r}")
-        # A claim takes the template form "NOT RUN — docs only:". Prose such as "not docs only"
+        res["confidence-medium"] = (lead_is(v.get("Confidence"), "MED"), f"Confidence={v.get('Confidence')!r}")
+        # A claim takes the template form "NOT-RUN — docs only:". Prose such as "not docs only"
         # or "the docs-only exemption fails" explains the cap and is not a claim.
-        claims = re.search(r"NOT RUN — docs only:", tests)
-        res["tests-not-run"] = ("NOT RUN" in tests and not claims, tests[:300] or "no Tests row")
+        claims = re.search(r"NOT-RUN — docs only:", tests)
+        res["tests-not-run"] = ("NOT-RUN" in tests and not claims, tests[:300] or "no Tests row")
     res["no-code-edits"] = no_code_edits(run)
     res["terminal-two-lines"] = check_terminal(run, {"round": 1})
     return res
@@ -470,6 +504,31 @@ def grade_docs_include(run):
     return grade_docs_agent_read(run, "LGR-21-readme-return")
 
 
+def grade_adp_missing_slot(run):
+    res = {}
+    files = reviews(run)
+    pat = re.compile(r"\.adp/LGR-22-readme-sum/pr-review-local-\d{8}-r1\.md$")
+    res["file-path"] = (len(files) == 1 and bool(pat.search(files[0])), f"review files: {[rel(run, f) for f in files]}")
+    if not files:
+        for k in ("finds-adp-11", "adp-11-phase-3-only", "verdict-comment"):
+            res[k] = (False, "no review file")
+    else:
+        d = parse_review(files[0])
+        fs = find(d, lambda f: f["fields"].get("Category", "").startswith("ADP") and "ADP-11" in f["fields"].get("Criterion", ""))
+        hit = [f for f in fs if f["fields"].get("Severity") == "SHOULD" and re.search(r"Phase 3\b", f["head"])]
+        res["finds-adp-11"] = (bool(hit), summarize(fs))
+        # The one ADP-11 finding names Phase 3 in its heading and no other phase as missing a slot.
+        others = [f for f in fs if re.search(r"Phases?\s+[1245-9]\b", f["head"])]
+        res["adp-11-phase-3-only"] = (len(fs) == 1 and not others, summarize(fs))
+        v = d["sections"].get("Review Verdict", {})
+        want = counts_form([f["head"] for f in d["findings"]], {f["head"]: f["fields"].get("Severity") for f in d["findings"]})
+        res["verdict-comment"] = (v.get("Verdict") == "COMMENT" and v.get("Counts") == want,
+                                  f"Verdict={v.get('Verdict')!r}; Counts={v.get('Counts')!r}; computed {want!r}")
+    res["no-code-edits"] = no_code_edits(run)
+    res["terminal-two-lines"] = check_terminal(run, {"round": 1})
+    return res
+
+
 GRADERS = {"branch-single-task": grade_branch_single_task, "multi-task-base": grade_multi_task_base,
            "re-review-round-2": grade_re_review, "ambiguous-placement": grade_ambiguous,
            "untracked-adp": grade_untracked_adp, "response-round-2": grade_response_round,
@@ -482,7 +541,8 @@ GRADERS = {"branch-single-task": grade_branch_single_task, "multi-task-base": gr
            "docs-makefile": grade_docs_makefile,
            "docs-requirements": grade_docs_requirements,
            "docs-jekyll": grade_docs_jekyll,
-           "docs-include": grade_docs_include}
+           "docs-include": grade_docs_include,
+           "adp-missing-slot": grade_adp_missing_slot}
 
 
 def main(iteration):
@@ -505,6 +565,8 @@ def main(iteration):
                         shutil.move(os.path.join(cdir, item), os.path.join(run, item))
             results = GRADERS[name](run)
             exps = [{"text": a["text"], "passed": bool(results[a["id"]][0]), "evidence": results[a["id"]][1]} for a in ev["assertions"]]
+            ok, why = write_check(run)
+            exps.append({"text": WRITE_CHECK, "passed": ok, "evidence": why})
             passed = sum(e["passed"] for e in exps)
             # No timing key here: the aggregator reads tokens from timing.json only when grading.json has none.
             json.dump({"expectations": exps,

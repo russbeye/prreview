@@ -83,7 +83,19 @@ def base_repo(repo):
     commit(repo, "Initial ledger", "2026-10-01T09:00:00")
 
 
-def audit_log(task, title, problem, dl_entries, premortem_rows, mandatory, extra=""):
+def slot(phase, skip=()):
+    """The gate slot that ends a phase, in the form of the ADP skill's references/gate-slots.md.
+
+    A case that seeds a missing slot names the phase in skip, and the line is left out.
+    """
+    if phase in skip:
+        return ""
+    label = {2: "Responded by", 4: "Authorized by"}.get(phase, "Confirmed by")
+    answer = {1: "confirmed", 2: "no open questions", 4: "yes"}.get(phase, "approved")
+    return f'**{label}:** Sam Ortiz at the Phase {phase} gate, verbatim "{answer}"   **Date:** 2026-10-02'
+
+
+def audit_log(task, title, problem, dl_entries, premortem_rows, mandatory, extra="", skip=()):
     return f"""
 # Audit Log — {task}
 
@@ -91,8 +103,8 @@ def audit_log(task, title, problem, dl_entries, premortem_rows, mandatory, extra
 **What the problem is:** {problem}
 **What the problem is not:** Not a change to `total`.
 **Human-level definition of done:** {title}
-**Confirmed by:** developer   **Date:** 2026-10-02
 **Revision history:** none.
+{slot(1, skip)}
 
 ## Knowledge Gap Document
 | Known | Inferred (flagged) | Cannot Determine |
@@ -101,6 +113,7 @@ def audit_log(task, title, problem, dl_entries, premortem_rows, mandatory, extra
 
 ## Open Questions (resolve before Phase 3)
 1. None.
+{slot(2, skip)}
 
 ## Recommendation Brief
 **Recommended approach:** One function in `src/ledger.py`.
@@ -110,6 +123,7 @@ def audit_log(task, title, problem, dl_entries, premortem_rows, mandatory, extra
 |-------------|-----------------|
 | A new module | One function does not need one. |
 **Assumptions this depends on:** See the Decision Log.
+{slot(3, skip)}
 
 ## Pre-Mortem Report
 Assumed: this implementation failed in production. Most likely causes:
@@ -119,10 +133,12 @@ Assumed: this implementation failed in production. Most likely causes:
 
 ## Implementation Authorization
 All HIGH-likelihood items resolved: YES
-Authorized by: developer
+{slot(4, skip)}
 
 ## Decision Log
 {dl_entries}
+
+{slot(5, skip)}
 
 ## Test Adversary Document
 **What passing tests prove:** The happy path of the new function.
@@ -131,6 +147,7 @@ Authorized by: developer
 |-----|---------------------------|---------------------------------|--------|
 | Large inputs | Not measured | Slow calls | DL-001 |
 **Untestable assumptions logged to Decision Log:** DL-001
+{slot(6, skip)}
 
 ## PR Summary
 **Problem being solved:** → Problem Statement Document
@@ -145,6 +162,7 @@ Large inputs are not measured.
 
 ## Test Coverage Gaps
 → Test Adversary Document
+{slot(7, skip)}
 {extra}"""
 
 
@@ -644,7 +662,7 @@ def docs_repo(repo, extra):
     commit(repo, "Initial ledger", "2026-10-01T09:00:00")
 
 
-def docs_log(task, problem, done, decision, approach="Edit the one documentation file."):
+def docs_log(task, problem, done, decision, approach="Edit the one documentation file.", skip=()):
     return f"""
 # Audit Log — {task}
 
@@ -652,8 +670,8 @@ def docs_log(task, problem, done, decision, approach="Edit the one documentation
 **What the problem is:** {problem}
 **What the problem is not:** Not a change to any code.
 **Human-level definition of done:** {done}
-**Confirmed by:** developer   **Date:** 2026-10-02
 **Revision history:** none.
+{slot(1, skip)}
 
 ## Knowledge Gap Document
 | Known | Inferred (flagged) | Cannot Determine |
@@ -662,6 +680,7 @@ def docs_log(task, problem, done, decision, approach="Edit the one documentation
 
 ## Open Questions (resolve before Phase 3)
 1. None.
+{slot(2, skip)}
 
 ## Recommendation Brief
 **Recommended approach:** {approach}
@@ -671,6 +690,7 @@ def docs_log(task, problem, done, decision, approach="Edit the one documentation
 |-------------|-----------------|
 | A new file | One section does not need one. |
 **Assumptions this depends on:** None.
+{slot(3, skip)}
 
 ## Pre-Mortem Report
 Assumed: this implementation failed in production. Most likely causes:
@@ -680,7 +700,7 @@ Assumed: this implementation failed in production. Most likely causes:
 
 ## Implementation Authorization
 All HIGH-likelihood items resolved: YES
-Authorized by: developer
+{slot(4, skip)}
 
 ## Decision Log
 
@@ -695,6 +715,8 @@ Authorized by: developer
 - **Created:** 2026-10-02, Phase 5
 - **Status:** OPEN
 
+{slot(5, skip)}
+
 ## Test Adversary Document
 **What passing tests prove:** Nothing. The project has no test suite, and the change is text.
 **What passing tests do not prove:**
@@ -702,6 +724,7 @@ Authorized by: developer
 |-----|---------------------------|---------------------------------|--------|
 | The example output | No test suite exists | A reader copies a wrong example | DL-001 |
 **Untestable assumptions logged to Decision Log:** DL-001
+{slot(6, skip)}
 
 ## PR Summary
 **Problem being solved:** → Problem Statement Document
@@ -716,6 +739,7 @@ None beyond DL-001.
 
 ## Test Coverage Gaps
 → Test Adversary Document
+{slot(7, skip)}
 """
 
 
@@ -1044,6 +1068,34 @@ def build_docs_include(repo):
     commit(repo, "Say what total returns in the README", "2026-10-03T10:00:00")
 
 
+def build_adp_missing_slot(repo):
+    docs_repo(repo, {})
+    git(repo, "checkout", "-q", "-b", "lgr-22-readme-sum")
+    task = "LGR-22-readme-sum"
+    # Seeded defect: the log reaches Phase 7, but Phase 3 has no gate slot. The README change itself is
+    # true, and nothing reads README.md, so ADP-11 is the only check with something to find.
+    write(repo, "README.md", """
+        # ledger
+
+        Small ledger helpers.
+
+        ## Sum
+
+        `total` adds a list of amounts:
+
+        ```python
+        from src.ledger import total
+
+        total([2, 3])  # 5
+        ```
+    """)
+    write(repo, f".adp/{task}/audit-log.md", docs_log(
+        task, "The README does not show a `total` call.",
+        "A reader of the README sees one `total` call and its result.",
+        "Add a Sum section to `README.md` with one `total` example.", skip=(3,)))
+    commit(repo, "Show a total() call in the README", "2026-10-03T10:00:00")
+
+
 BUILDERS = {
     "branch-single-task": build_branch_single_task,
     "multi-task-base": build_multi_task_base,
@@ -1064,6 +1116,7 @@ BUILDERS = {
     "docs-requirements": build_docs_requirements,
     "docs-jekyll": build_docs_jekyll,
     "docs-include": build_docs_include,
+    "adp-missing-slot": build_adp_missing_slot,
 }
 
 if __name__ == "__main__":

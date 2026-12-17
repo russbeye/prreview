@@ -27,28 +27,28 @@ misses is `SEC`. The missing test goes into the `SEC` finding's fix contract.
 
 | Severity | Meaning |
 |----------|---------|
-| `must` | A bug, a broken contract, a security issue, a data-loss risk, a failing test, or a merge-blocking quality gap. |
-| `should` | A concrete, evidence-backed risk or pre-merge obligation below a clear correctness blocker. |
-| `question` | The code supports a concern, but one named fact, contract source, or human decision decides whether it is a defect. The finding names that input. |
-| `nit` | Optional cleanup with no concrete failure, risk, or pre-merge obligation. |
+| `MUST` | A bug, a broken contract, a security issue, a data-loss risk, a failing test, or a merge-blocking quality gap. |
+| `SHOULD` | A concrete, evidence-backed risk or pre-merge obligation below a clear correctness blocker. |
+| `QUESTION` | The code supports a concern, but one named fact, contract source, or human decision decides whether it is a defect. The finding names that input. |
+| `NIT` | Optional cleanup with no concrete failure, risk, or pre-merge obligation. |
 
 Give each finding the best supported severity. Do not raise a severity to make a finding look
-important. An unresolved `question` never blocks the verdict.
+important. An unresolved `QUESTION` never blocks the verdict.
 
 ## Confidence
 
 Confidence uses ADP's words and bases, never "probably" or "fairly sure".
 
 - **HIGH:** you read the code path end to end, or you ran a repro, and the claim holds.
-- **MEDIUM:** you read the changed lines and the nearest contract, but one link in the chain is
+- **MED:** you read the changed lines and the nearest contract, but one link in the chain is
   convention or is outside the material you could load.
 - **LOW:** the claim rests on convention or on what a developer told you, and you could not check it.
 
-The basis is one of `DIRECT EVIDENCE`, `INFERENCE FROM CONVENTION`, or `DEVELOPER ASSERTION`.
+The basis is one of `DIRECT-EVIDENCE`, `INFERENCE-FROM-CONVENTION`, or `DEVELOPER-ASSERTION`.
 Never let a convention dress as direct evidence. "I do not see it in this code" is not "it does
 not happen". Write the weaker claim.
 
-A `must` finding needs HIGH or MEDIUM confidence. A LOW-confidence concern is a `question`.
+A `MUST` finding needs HIGH or MED confidence. A LOW-confidence concern is a `QUESTION`.
 
 ## Granularity
 
@@ -77,9 +77,9 @@ a ruling is recorded.
 
 ## Verdict
 
-- `REQUEST_CHANGES` when at least one `must` finding is OPEN, this round or carried.
-- `COMMENT` when no `must` is OPEN and at least one `should` or `question` is OPEN.
-- `APPROVE` when only `nit` findings, or none, are OPEN.
+- `REQUEST-CHANGES` when at least one `MUST` finding is OPEN, this round or carried.
+- `COMMENT` when no `MUST` is OPEN and at least one `SHOULD` or `QUESTION` is OPEN.
+- `APPROVE` when only `NIT` findings, or none, are OPEN.
 
 **Counts** gives the number of findings at each severity that are OPEN after this round: the
 findings this round opens plus the findings it carries open. A finding that closes this round, by
@@ -88,15 +88,15 @@ explain the verdict. The terminal summary prints the same numbers. In round 1, e
 OPEN, so the counts are the findings in the file.
 
 The review confidence is the lowest of these: the confidence your material coverage supports, and
-MEDIUM when the tests did not run and the change is not docs only. Coverage is HIGH when you read
+MED when the tests did not run and the change is not docs only. Coverage is HIGH when you read
 every changed file's diff, the nearby contracts, the audit log, the guidance, and the prior
-comments. Coverage is MEDIUM when a nearby contract or the prior comments were unavailable.
+comments. Coverage is MED when a nearby contract or the prior comments were unavailable.
 Coverage is LOW when a key material did not load.
 
 ### Docs only
 
 A change is docs only when every changed file outside `.adp/` passes all three checks. Run the
-checks only when the tests did not run. One failed check keeps the MEDIUM cap.
+checks only when the tests did not run. One failed check keeps the MED cap.
 
 1. **Candidate.** The path matches `README*`, `CHANGELOG*`, `CONTRIBUTING*`, `LICENSE*`, or
    `docs/**`, or a path in the quality profile's `documentation_paths`. The file name also ends in
@@ -132,7 +132,7 @@ checks only when the tests did not run. One failed check keeps the MEDIUM cap.
    A directory-name hit is a mention unless its line walks, globs, or joins that directory. A
    hit you cannot place in either class is a reader.
 
-When the change is docs only, write the Tests row as `NOT RUN — docs only: <files>. <commands>
+When the change is docs only, write the Tests row as `NOT-RUN — docs only: <files>. <commands>
 found no reader.` Quote each command you ran. In `## Notes`, list each hit outside a candidate,
 and each include line inside one, as `<file>:<line>`, its class, and a reason of one clause.
 A docs-only claim without the commands keeps the cap, and so does a claim whose

@@ -3,7 +3,7 @@
 The headings, field labels, table columns, status words, and ledger lines below are record
 grammar. Copy them character-exact, arrows and em dashes included. A card view and later factory
 stages parse them with the same field reader ADP uses for Decision Log entries
-(`parseDLFields` in the ADP skill's `scripts/adp-parser-lib.js`): a `- **Label:** value` line
+(`parseDLFields` in the ADP skill's `src/lib/adp-parser-lib.ts`): a `- **Label:** value` line
 opens a field, and a continuation line joins the field above it.
 
 The free prose inside a field follows ASD-STE100 under the ADP Base output style. Write it for an
@@ -19,11 +19,11 @@ reader parses it.
 # PR Review — PR #<n> round <k> · <task dir>
 
 ## Review Target
-- **Schema:** adp-pr-review/1
+- **Schema:** adp-pr-review/2
 - **Task:** <task dir>
 - **Tasks on branch:** <other task dirs, comma-separated> / —
-- **Task resolution:** BRANCH NAME / DIFF TOUCHES / LOG REFERENCE / BASE TASK / DEVELOPER ASSERTION — one line naming the evidence
-- **Record source:** GIT HEAD / WORKING TREE
+- **Task resolution:** BRANCH-NAME / DIFF-TOUCHES / LOG-REFERENCE / BASE-TASK / DEVELOPER-ASSERTION — one line naming the evidence
+- **Record source:** GIT-HEAD / WORKING-TREE
 - **Mode:** PR / LOCAL
 - **PR:** #<n> <url> / —
 - **Branch:** <head branch> → <base branch>
@@ -44,21 +44,21 @@ reader parses it.
 | Memory bank | <slices read> / — |
 | Quality profile | `.adp/pr-review-quality.yaml` <id> v<version> / — |
 | Prior PR comments considered | <count> / — |
-| Tests | `<command>`: <p> pass, <f> fail, <s> skip / NOT RUN — <reason> / NOT RUN — docs only: <files>. <grep commands> found no reader. |
+| Tests | `<command>`: <p> pass, <f> fail, <s> skip / NOT-RUN — <reason> / NOT-RUN — docs only: <files>. <grep commands> found no reader. |
 
 ## Findings
 
 ### [PR-<CAT>-<NNN>] <short title>
 - **Supersedes:** [PR-XXX-NNN when this finding replaces one from an earlier round; omit the line otherwise]
-- **Severity:** must / should / question / nit
+- **Severity:** MUST / SHOULD / QUESTION / NIT
 - **Category:** <CAT> — <category name>
 - **Location:** `<path>:<line>` (RIGHT / LEFT), comma-separated when several / `<path>` / —
 - **Claim:** <one sentence that states the defect>
 - **Evidence:** <what you read or ran, with a verbatim anchor from the code or the command and its output>
 - **Failure scenario:** <concrete inputs or state, and the wrong outcome they produce>
 - **Suggested fix:** <the fix contract: each post-fix obligation and the verification that proves it>
-- **Confidence:** HIGH / MEDIUM / LOW
-- **Confidence basis:** DIRECT EVIDENCE / INFERENCE FROM CONVENTION / DEVELOPER ASSERTION — one line naming the evidence, the convention, or who asserted what
+- **Confidence:** HIGH / MED / LOW
+- **Confidence basis:** DIRECT-EVIDENCE / INFERENCE-FROM-CONVENTION / DEVELOPER-ASSERTION — one line naming the evidence, the convention, or who asserted what
 - **Verification:** <the grep, read, or repro that confirmed the claim, and its result>
 - **Criterion:** <quality profile id, guidance rule, ADP check id, or general criterion>
 - **Refs:** <DL-XXX, Pre-Mortem failure-mode text in quotes, OT-XXX-n, prior comment URL> / —
@@ -98,10 +98,10 @@ reader parses it.
 - <a review limitation, an unavailable material, or a boundary you considered and cleared>
 
 ## Review Verdict
-- **Verdict:** REQUEST_CHANGES / COMMENT / APPROVE
-- **Confidence:** HIGH / MEDIUM / LOW
-- **Confidence basis:** DIRECT EVIDENCE / INFERENCE FROM CONVENTION / DEVELOPER ASSERTION — one line naming what the review covered and what it could not
-- **Counts:** must <n> / should <n> / question <n> / nit <n>
+- **Verdict:** REQUEST-CHANGES / COMMENT / APPROVE
+- **Confidence:** HIGH / MED / LOW
+- **Confidence basis:** DIRECT-EVIDENCE / INFERENCE-FROM-CONVENTION / DEVELOPER-ASSERTION — one line naming what the review covered and what it could not
+- **Counts:** MUST <n> / SHOULD <n> / QUESTION <n> / NIT <n>
 - **Opened:** <finding ids opened this round> / —
 - **Closed:** <finding ids closed this round> / —
 - **Carried open:** <OPEN finding ids from earlier rounds> / —
@@ -149,8 +149,8 @@ of the log, because ADP places every `review`-kind section after the chain in ev
 ```markdown
 ## Review findings — PR #<n> round <k> (<YYYY-MM-DD>)
 - **Review file:** `.adp/<task>/<review file name>`
-- **Verdict:** REQUEST_CHANGES / COMMENT / APPROVE
-- **Counts:** must <n> / should <n> / question <n> / nit <n>
+- **Verdict:** REQUEST-CHANGES / COMMENT / APPROVE
+- **Counts:** MUST <n> / SHOULD <n> / QUESTION <n> / NIT <n>
 - **Opened:** <finding ids> / —
 - **Closed:** <finding ids> / —
 - **Head:** <full head SHA>
