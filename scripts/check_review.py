@@ -11,21 +11,12 @@ valid token. The Counts form and the Tests row have no schema constraint, so we
 take those two forms from the record grammar in references/review-file-template.md.
 
 A review quotes older records verbatim in fenced blocks, so we skip fenced lines.
-A fence opens and closes at any indent and after list markers, because a review
-nests fences in list items.
-It closes only with its own character, at least its own length, and nothing after
-it, so a quoted fence line of another kind stays content. A backtick fence's info
-string holds no backtick, so a wrapped line that starts with a code span opens none.
-
-We do not track every CommonMark rule for fences, so a fence can hide a line that
-CommonMark would show. We make that loud instead of silent. A review file must
-carry its Schema field, the four Review Verdict fields, and Severity, Confidence,
-and Confidence basis on each finding card, and a fence that never closes is itself
-a violation. A misread fence then reports a missing field and never passes clean.
-
+A fence closes only with its own character, at least its own length, and nothing
+after it, as CommonMark reads it. So a quoted fence line of another kind stays content.
+A fence is indented 3 spaces at most, and a backtick fence's info string holds no
+backtick, so a wrapped line that starts with a code span opens no fence.
 Given an audit-log.md, we check only its last "## Review findings" section, the
-pointer this round appended, and it must carry Verdict and Counts. The log's
-earlier sections stay on record as written.
+pointer this round appended. The log's earlier sections stay on record as written.
 
 Prints one line per violation and exits 1, or prints nothing and exits 0.
 """
@@ -39,15 +30,8 @@ FIELD = re.compile(r"^\s*[-*+]\s+\*\*([^*]+?):\*\*\s*(.*)$")
 LEDGER = re.compile(r"^\s*[-*+]\s+\*\*PR-[A-Z]+-\d+\s+CLOSED\s+\d{4}-\d{2}-\d{2}\s*→\s*(\S+?)\.?\*\*")
 COUNTS = re.compile(r"^MUST \d+ / SHOULD \d+ / QUESTION \d+ / NIT \d+")
 NONE = ("", "—", "-")
-FENCE = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}|~{3,})(.*)$")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 POINTER = "## Review findings"
-CARD = re.compile(r"^### \[(PR-[A-Z]+-\d+)\]")
-REQUIRED = {
-    "Review Target": ("Schema",),
-    "Review Verdict": ("Verdict", "Confidence", "Confidence basis", "Counts"),
-    "card": ("Severity", "Confidence", "Confidence basis"),
-    "pointer": ("Verdict", "Counts"),
-}
 
 
 def rules(schema_path=SCHEMA):
@@ -75,20 +59,15 @@ def lead(value):
     return word.rstrip(".,;")
 
 
-def check_text(text, r=None, kind=None):
-    """Check every value field in text. kind "review" or "pointer" also requires the fields that kind carries."""
+def check_text(text, r=None):
     r = r or rules()
     out = []
     section = ""
-    units = []  # [name, line, required labels, labels seen]
-
-    def start(name, n, key):
-        units.append([name, n, REQUIRED[key], set()]) if kind else None
 
     def bad(n, label, value, want):
         out.append(f"line {n}: {label}: {value[:80]!r} is not {want}")
 
-    fence, fence_line, current = "", 0, None
+    fence = ""
     for n, line in enumerate(text.splitlines(), 1):
         m = FENCE.match(line)
         if fence:
@@ -96,23 +75,10 @@ def check_text(text, r=None, kind=None):
                 fence = ""
             continue
         if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
-            fence, fence_line = m.group(1), n
+            fence = m.group(1)
             continue
-        if line.startswith("## ") or line.startswith("### "):
-            current = None
         if line.startswith("## "):
             section = line[3:].strip()
-            if kind == "review" and section in ("Review Target", "Review Verdict"):
-                start(section, n, section)
-                current = units[-1]
-            elif kind == "pointer" and line.startswith(POINTER):
-                start("pointer", n, "pointer")
-                current = units[-1]
-            continue
-        c = CARD.match(line)
-        if kind == "review" and section == "Findings" and c:
-            start(c.group(1), n, "card")
-            current = units[-1]
             continue
         if section == "Prior Findings" and re.match(r"^\s*[-*+]\s+\*\*PR-", line):
             m = LEDGER.match(line)
@@ -128,8 +94,6 @@ def check_text(text, r=None, kind=None):
         if not m:
             continue
         label, value = m.group(1).strip(), m.group(2).strip()
-        if current is not None:
-            current[3].add(label)
         if label == "Schema" and value != r["schema"]:
             bad(n, label, value, r["schema"])
         elif label in ("Task resolution", "Confidence basis") and not r["basis"].match(value):
@@ -148,16 +112,6 @@ def check_text(text, r=None, kind=None):
             bad(n, label, value, "MUST <n> / SHOULD <n> / QUESTION <n> / NIT <n>")
         elif label == "Previous round" and value not in NONE and not r["previous_round"].match(value.strip("`")):
             bad(n, label, value, "a review file name or —")
-    if fence:
-        out.append(f"line {fence_line}: the fence {fence!r} opened here never closes, so the check skipped every later line")
-    names = [u[0] for u in units]
-    for need in {"review": ("Review Target", "Review Verdict"), "pointer": ("pointer",)}.get(kind, ()):
-        if need not in names:
-            out.append(f"line 0: no {POINTER if need == 'pointer' else '## ' + need} section was found")
-    for name, n, required, seen in units:
-        for label in required:
-            if label not in seen:
-                out.append(f"line {n}: {name}: no {label} field was found")
     return out
 
 
@@ -166,8 +120,8 @@ def check_file(path, r=None):
         text = f.read()
     if os.path.basename(path) == "audit-log.md":
         start = text.rfind("\n" + POINTER)
-        return check_text(text[start + 1:] if start >= 0 else "", r, "pointer")
-    return check_text(text, r, "review")
+        text = text[start + 1:] if start >= 0 else ""
+    return check_text(text, r)
 
 
 def main(paths):

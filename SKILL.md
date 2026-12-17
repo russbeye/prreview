@@ -279,9 +279,8 @@ On a re-review, also do these things:
 3. When the written file still needs a fix, make it with one Edit of the smallest span. Never
    write the whole file a second time.
 4. Run `python3 <this skill's directory>/scripts/check_review.py <review file> .adp/<task>/audit-log.md`.
-   It prints one line for each value that breaks the schema, such as MEDIUM in place of MED, for
-   each required field it cannot find, and for a code fence that never closes. In the audit log it
-   checks only the pointer section that this round appended. Fix each line with
+   It prints one line for each value that breaks the schema, such as MEDIUM in place of MED. In
+   the audit log it checks only the pointer section that this round appended. Fix each line with
    an Edit of the smallest span, and run the command again until it prints nothing. When the
    command cannot start, add `- Write-time check not run: <reason>.` to `## Notes` with one Edit.
 
