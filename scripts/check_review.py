@@ -18,7 +18,8 @@ code span opens no fence. A fence inside a list item ends when its item ends, at
 first line indented less than the item's content column, as CommonMark reads it, even
 when no closing fence line follows. We keep the content column of every item that still
 holds the current line, so a nested item does not drop the outer one. A lazy line, an
-unindented line that continues the paragraph above it, stays in its item too.
+unindented line that continues the paragraph above it, stays in its item too. When 5 or
+more spaces follow a marker, the content column sits one space past the marker.
 Given an audit-log.md, we check only its last "## Review findings" section, the
 pointer this round appended. The log's earlier sections stay on record as written.
 
@@ -101,7 +102,9 @@ def check_text(text, r=None):
                 while items and items[-1] > col:
                     items.pop()
             if item:
-                items.append(len(item.group(0)))
+                # CommonMark reads 5 or more spaces after a marker as 1 space and an indented code block.
+                gap = len(item.group(3)) if len(item.group(3)) < 5 else 1
+                items.append(len(item.group(1)) + len(item.group(2)) + gap)
             in_para = not opens and not line.lstrip().startswith("#")
         if opens:
             fence = m.group(1)

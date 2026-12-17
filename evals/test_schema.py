@@ -166,6 +166,12 @@ class CheckReview(unittest.TestCase):
         for name, block in (("nested item", nested), ("lazy line", lazy)):
             self.assertGreaterEqual(len(check_review.check_text(v1.replace("- **Status:** OPEN\n", block))), 1, name)
 
+    def test_five_spaces_after_a_marker_set_the_column_one_past_it(self):
+        # CommonMark reads 5 or more spaces after a marker as 1 space and an indented code block.
+        v1 = V2.replace("- **Verdict:** REQUEST-CHANGES", "- **Verdict:** REQUEST_CHANGES")
+        block = "- **Status:** OPEN\n-     **Verification:** I ran the repro:\n  ```bash\n  python3 probe.py\n"
+        self.assertGreaterEqual(len(check_review.check_text(v1.replace("- **Status:** OPEN\n", block))), 1)
+
     def test_audit_log_checks_only_the_last_pointer(self):
         # An audit log holds older pointers and Decision Log entries in the older spellings, which stay on record.
         old = ("## Decision Log\n\n### [DL-001] One\n- **Confidence:** MEDIUM\n- **Confidence basis:** DIRECT EVIDENCE — read\n\n"
