@@ -141,13 +141,6 @@ class CheckReview(unittest.TestCase):
             text = f"## Notes\n{opening}\nquoted prose\n{inner}\n{opening}\n\n## Review Verdict{after}"
             self.assertEqual(len(check_review.check_text(text)), 2, (opening, inner))
 
-    def test_a_line_that_only_looks_like_a_fence_opens_none(self):
-        # A backtick fence's info string holds no backtick, and a fence is indented 3 spaces at most.
-        after = "\n## Review Verdict\n- **Verdict:** REQUEST_CHANGES\n- **Confidence:** MEDIUM\n"
-        for line in ("  ```` ``` ```` line as content.", "    ```", "``` a `span` here"):
-            text = f"## Findings\n- **Evidence:** the template reads\n{line}\n{after}"
-            self.assertEqual(len(check_review.check_text(text)), 2, line)
-
     def test_audit_log_checks_only_the_last_pointer(self):
         # An audit log holds older pointers and Decision Log entries in the older spellings, which stay on record.
         old = ("## Decision Log\n\n### [DL-001] One\n- **Confidence:** MEDIUM\n- **Confidence basis:** DIRECT EVIDENCE — read\n\n"

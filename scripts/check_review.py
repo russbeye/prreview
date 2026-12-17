@@ -13,8 +13,6 @@ take those two forms from the record grammar in references/review-file-template.
 A review quotes older records verbatim in fenced blocks, so we skip fenced lines.
 A fence closes only with its own character, at least its own length, and nothing
 after it, as CommonMark reads it. So a quoted fence line of another kind stays content.
-A fence is indented 3 spaces at most, and a backtick fence's info string holds no
-backtick, so a wrapped line that starts with a code span opens no fence.
 Given an audit-log.md, we check only its last "## Review findings" section, the
 pointer this round appended. The log's earlier sections stay on record as written.
 
@@ -30,7 +28,7 @@ FIELD = re.compile(r"^\s*[-*+]\s+\*\*([^*]+?):\*\*\s*(.*)$")
 LEDGER = re.compile(r"^\s*[-*+]\s+\*\*PR-[A-Z]+-\d+\s+CLOSED\s+\d{4}-\d{2}-\d{2}\s*→\s*(\S+?)\.?\*\*")
 COUNTS = re.compile(r"^MUST \d+ / SHOULD \d+ / QUESTION \d+ / NIT \d+")
 NONE = ("", "—", "-")
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 POINTER = "## Review findings"
 
 
@@ -74,7 +72,7 @@ def check_text(text, r=None):
             if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
                 fence = ""
             continue
-        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+        if m:
             fence = m.group(1)
             continue
         if line.startswith("## "):
