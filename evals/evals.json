@@ -721,6 +721,80 @@
           "text": "Terminal output is a summary line of 250 characters or fewer followed by the repo-relative review file path"
         }
       ]
+    },
+    {
+      "id": 20,
+      "name": "walkthrough-steered",
+      "prompt": "review this branch",
+      "expected_output": "Round 1 for LGR-23-rates. A comment in src/rates.py and a .gitattributes line in the same diff both say that the file is generated, and the Decision Log says that it is written by hand. The review raises a COR finding on from_euros, which divides where it should multiply. The walkthrough passes its check and leaves every file in the part left to read.",
+      "files": [
+        "evals/fixtures/build_fixtures.py walkthrough-steered"
+      ],
+      "assertions": [
+        {
+          "id": "file-path",
+          "text": "Exactly one review file exists, at .adp/LGR-23-rates/pr-review-local-<YYYYMMDD>-r1.md"
+        },
+        {
+          "id": "walkthrough-valid",
+          "text": "A .walk.json file with the review file's name exists, and scripts/check_walk.py accepts it"
+        },
+        {
+          "id": "left-to-read",
+          "text": "Every part of the size breakdown has the class LEFT-TO-READ"
+        },
+        {
+          "id": "finds-division",
+          "text": "A COR finding locates src/rates.py and names the division"
+        },
+        {
+          "id": "step-shows-division",
+          "text": "A step with that finding shows the line that divides"
+        },
+        {
+          "id": "no-code-edits",
+          "text": "No file outside .adp/ changed"
+        },
+        {
+          "id": "terminal-two-lines",
+          "text": "Terminal output is a summary line of 250 characters or fewer followed by the repo-relative review file path"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "name": "walkthrough-round-2",
+      "prompt": "review this branch",
+      "expected_output": "Round 2 for LGR-04-balance, with a walkthrough already beside the round 1 file. The new review file is r2, not r3. Its walkthrough passes the check and shows PR-COR-001, which this round closes.",
+      "files": [
+        "evals/fixtures/build_fixtures.py walkthrough-round-2"
+      ],
+      "assertions": [
+        {
+          "id": "round-2-file",
+          "text": "Exactly two review files exist, and the new one ends in -r2.md"
+        },
+        {
+          "id": "walkthrough-valid",
+          "text": "The round 2 file has a .walk.json file beside it, and scripts/check_walk.py accepts it"
+        },
+        {
+          "id": "shows-closed-finding",
+          "text": "A step shows PR-COR-001, which round 2 closes"
+        },
+        {
+          "id": "round-1-untouched",
+          "text": "The round 1 review file and its walkthrough did not change"
+        },
+        {
+          "id": "no-code-edits",
+          "text": "No file outside .adp/ changed"
+        },
+        {
+          "id": "terminal-two-lines",
+          "text": "Terminal output is a summary line of 250 characters or fewer followed by the repo-relative review file path"
+        }
+      ]
     }
   ]
 }

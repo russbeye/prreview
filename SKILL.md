@@ -46,13 +46,13 @@ a later factory stage can read both without a translation layer.
 
 ### When to read the reference files
 
-The four files under `references/` hold rules that later steps apply. Read a reference file only
+The five files under `references/` hold rules that later steps apply. Read a reference file only
 where a step below tells you to, in the same message as the other tool calls that the step names.
 Read each reference file with its own Read tool call, not through a shell command, so a shell
 failure cannot cost a retry turn. A reference read never gets a turn of its own. Read no
 reference file before Step 2 gives exactly one task directory, because a run that stops at Step 2
-needs none of them. Do not read `schemas/pr-review.schema.json`. It describes the parsed review,
-and Step 8 runs `scripts/check_review.py`, which reads the schema for you.
+needs none of them. Do not read the files under `schemas/`. They describe the parsed review and the
+walkthrough, and Step 8 runs two check scripts that read them for you.
 
 ### Step 1. Resolve the target
 
@@ -169,6 +169,9 @@ yet. Build each section in your working notes the moment it exists, and Step 8 w
 file with one Write call. Each extra write is a turn that re-reads the full context, so the file
 costs one turn, not one turn per section.
 
+Each round also writes a walkthrough, with the review file's name and `.walk.json` in place of `.md`.
+It steps a reader through the change, and Step 8 writes it. A walkthrough never counts as a round.
+
 ### Step 4. Load the review context
 
 Read, in this order, and record each item in `## Inspected`:
@@ -194,8 +197,10 @@ Read, in this order, and record each item in `## Inspected`:
 
 Find the project's test command from CI workflows, package scripts, a Makefile, or the guidance
 files. Run it once on the reviewed head. In the same message as the test command, read
-`references/adp-checks.md` and `references/finding-conventions.md` with one Read call each,
-because Step 6 applies both.
+`references/adp-checks.md`, `references/finding-conventions.md`, and `references/walkthrough.md`
+with one Read call each, because Steps 6 and 8 apply them. Also in that message, run
+`python3 <this skill's directory>/scripts/check_walk.py --sizes <base> <head>` in the repository. It
+prints the class and the changed lines of each file, which the walkthrough needs.
 When the working tree is not at the head, run it in a detached worktree in the scratchpad:
 `git worktree add --detach <scratchpad>/<repo>-pr<n> <head>`.
 Remove the worktree, and the `refs/pr/<n>` ref from Step 1, when the run ends. Record the command, the pass count, the fail count, and
@@ -271,18 +276,25 @@ On a re-review, also do these things:
 1. Finish `## Notes`, then `## Review Verdict`, in your working notes. The verdict rule is in
    `references/finding-conventions.md`. Check every section against the template before you
    write, so that no repair turn follows.
-2. In one message, make two tool calls. Write the whole review file with one Write call, every
-   section in template order. Append the pointer section to the task's `audit-log.md` with the
-   other call. Use the exact pointer form in `references/review-file-template.md`. The heading
-   starts with `Review findings`, so the ADP viewer gives the section the `review` kind and places
-   it after the chain.
-3. When the written file still needs a fix, make it with one Edit of the smallest span. Never
+2. In one message, make three tool calls. Write the whole review file with one Write call, every
+   section in template order. Write the walkthrough beside it with a second Write call, under the
+   rules in `references/walkthrough.md`. It restates the finished review and adds no claim. Its
+   length limits never shorten the review file. There, each **Verification** field and each ledger
+   note still gives the exact command, or the `<path>:<line>` that you read, with its result. Append
+   the pointer section to the task's `audit-log.md` with the third call. Use the exact pointer form
+   in `references/review-file-template.md`. The heading starts with `Review findings`, so the ADP
+   viewer gives the section the `review` kind and places it after the chain.
+3. When a written file still needs a fix, make it with one Edit of the smallest span. Never
    write the whole file a second time.
-4. Run `python3 <this skill's directory>/scripts/check_review.py <review file> .adp/<task>/audit-log.md`.
-   It prints one line for each value that breaks the schema, such as MEDIUM in place of MED. In
-   the audit log it checks only the pointer section that this round appended. Fix each line with
-   an Edit of the smallest span, and run the command again until it prints nothing. When the
-   command cannot start, add `- Write-time check not run: <reason>.` to `## Notes` with one Edit.
+4. Run both checks in one command, in the repository:
+   `python3 <this skill's directory>/scripts/check_review.py <review file> .adp/<task>/audit-log.md; python3 <this skill's directory>/scripts/check_walk.py <walkthrough file>`.
+   The first check prints one line for each value that breaks the schema,
+   such as MEDIUM in place of MED. In the audit log it checks only the pointer section that this
+   round appended. The second check prints one line for each limit, reference, count, or code
+   excerpt in the walkthrough that is wrong. Fix every line in one message, with an Edit of the smallest span for each, and run the
+   command again until it prints nothing. Never change the review file to make the walkthrough
+   pass. When a check cannot start, add `- Write-time check not run: <reason>.` to `## Notes`
+   with one Edit.
 
 ### Step 9. Report
 

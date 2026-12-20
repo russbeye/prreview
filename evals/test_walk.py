@@ -1,0 +1,414 @@
+"""Tests for schemas/pr-walk.schema.json and scripts/check_walk.py.
+
+Usage: python3 evals/test_walk.py
+
+We build one small repository with two review rounds and one good walkthrough
+for each round. Each test breaks one thing and reads the violation.
+"""
+import contextlib
+import copy
+import glob
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
+import check_walk
+
+SCHEMA = json.load(open(check_walk.SCHEMA, encoding="utf8"))
+ENV = dict(os.environ, GIT_AUTHOR_NAME="F", GIT_AUTHOR_EMAIL="f@example.com", GIT_COMMITTER_NAME="F",
+           GIT_COMMITTER_EMAIL="f@example.com", GIT_CONFIG_GLOBAL="/dev/null")
+R1, R2 = "pr-review-PR7-20261201-r1", "pr-review-PR7-20261202-r2"
+
+REVIEW = """# PR Review
+## Review Target
+- **Head:** {head}
+- **Base:** {base}
+
+## Findings
+{findings}
+## Quality Coverage
+| Criterion | Changed surface | Evidence checked |
+|-----------|-----------------|------------------|
+| correctness | every changed file | I read the full diff of round {k} line by line. |
+{rows}
+## Prior Findings
+{prior}
+## Review Verdict
+- **Confidence basis:** DIRECT-EVIDENCE — every changed line read at the head.
+- **Opened:** {opened}
+- **Closed:** {closed}
+- **Carried open:** {carried}
+"""
+
+
+def sh(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo, env=ENV, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def put(repo, files):
+    for path, text in files.items():
+        full = os.path.join(repo, path)
+        if text is None:
+            os.remove(full)
+            continue
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf8") as f:
+            f.write(text)
+    sh(repo, "add", "-A")
+    sh(repo, "commit", "-q", "-m", "x")
+    return sh(repo, "rev-parse", "HEAD")
+
+
+def entry(fid, location):
+    return f"\n### [{fid}] title\n- **Location:** {location}\n- **Claim:** c\n"
+
+
+class Walk(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.old_cwd = os.getcwd()
+        cls.repo = repo = cls.tmp.name
+        sh(repo, "init", "-q", "-b", "main")
+        base = put(repo, {"src/a.py": "def a():\n    return 1\n", "src/old.py": "x = 1\ny = 2\n", "lib/gen.js": "1\n",
+                          ".gitattributes": "lib/* linguist-generated\n"})
+        # The PR marks src/a.py as generated in its own .gitattributes, which must change nothing.
+        cls.h1 = put(repo, {"src/a.py": "def a():\n    return 2\n", "src/old.py": None, "src/new.py": "x = 1\ny = 2\n",
+                            "lib/gen.js": "2\n", "package-lock.json": "{}\n", "src/[id].py": "z = 1\n",
+                            ".gitattributes": "lib/* linguist-generated\nsrc/a.py linguist-generated\n"})
+        cls.h2 = put(repo, {"src/a.py": "def a():\n    return 3\n"})
+        # Main moves on after the branch point, so the base ref is not the merge base.
+        sh(repo, "checkout", "-q", "-b", "later", base)
+        cls.base = put(repo, {"src/unrelated.py": "u = 1\n"})
+        cls.task = os.path.join(repo, "task")
+        os.makedirs(cls.task)
+        # One test commits again, and that commit must not pick up the review files.
+        with open(os.path.join(repo, ".git", "info", "exclude"), "a", encoding="utf8") as f:
+            f.write("task/\n")
+        cls.text(R1, REVIEW.format(head=cls.h1, base=cls.base, k=1, prior="", opened="PR-COR-001, PR-ADP-001, PR-MNT-001",
+                                   closed="—", carried="—", rows="| lock | lockfile | npm rebuilt the lockfile with no change. |",
+                                   findings=entry("PR-COR-001", "`src/a.py:9` (RIGHT)") + entry("PR-ADP-001", "`.adp/t/audit-log.md`")
+                                   + entry("PR-MNT-001", "—")))
+        cls.text(R2, REVIEW.format(head=cls.h2, base=cls.base, k=2, rows="", opened="—", closed="PR-COR-001",
+                                   carried="PR-ADP-001, PR-MNT-001", findings="No findings.\n",
+                                   prior="- **PR-COR-001 CLOSED 2026-12-02 → RESOLVED.** a() returns 3 now.\n"))
+        os.chdir(repo)
+
+    @classmethod
+    def tearDownClass(cls):
+        os.chdir(cls.old_cwd)
+        cls.tmp.cleanup()
+
+    @classmethod
+    def text(cls, name, text):
+        with open(os.path.join(cls.task, name + ".md"), "w", encoding="utf8") as f:
+            f.write(text)
+
+    def setUp(self):
+        read = {"round": 1, "quote": "I read the full diff of round 1"}
+        self.r1 = {
+            "schema": "adp-pr-walk/1", "review": R1 + ".md",
+            "size": {"files": 7, "lines": 11, "parts": [
+                {"name": "Moved", "class": "MOVED", "paths": ["src/old.py", "src/new.py"], "files": 2, "lines": 4, "checked": "NOT-READ"},
+                {"name": "Lockfile", "class": "LOCKFILE", "paths": ["package-lock.json"], "files": 1, "lines": 1,
+                 "checked": "REBUILT", "support": {"round": 1, "quote": "npm rebuilt the lockfile"}},
+                {"name": "Generated", "class": "GENERATED", "paths": ["lib/*"], "files": 1, "lines": 2, "checked": "NOT-READ"},
+                {"name": "The rest", "class": "LEFT-TO-READ", "paths": "REST", "files": 3, "lines": 4, "checked": "READ",
+                 "support": read}]},
+            "flow": {"boxes": [{"id": "a", "label": "a()", "changed": True}, {"id": "log", "label": "Audit log", "changed": False}],
+                     "edges": [{"from": "a", "to": "log"}]},
+            "steps": [
+                {"headline": "a() returns the wrong value", "explanation": "e", "boxes": ["a"], "findings": ["PR-COR-001"],
+                 "code": {"path": "src/a.py", "side": "RIGHT", "line": 9, "text": ["def a():", "    return 2"]}},
+                {"headline": "The new id file is fine", "explanation": "e", "boxes": ["a"], "support": read,
+                 "code": {"path": "src/[id].py", "side": "RIGHT", "line": 1, "text": ["z = 1"]}},
+                {"headline": "The log misses an entry", "explanation": "e", "boxes": ["log"], "findings": ["PR-ADP-001"],
+                 "no_code": "NOT-COMMITTED"},
+                {"headline": "A general concern", "explanation": "e", "boxes": ["log"], "findings": ["PR-MNT-001"],
+                 "no_code": "NO-LOCATION"}],
+            "findings": [{"id": i, "says": "s", "asks": "Should it?", "closes": "c"} for i in ("PR-COR-001", "PR-ADP-001", "PR-MNT-001")]}
+        self.r2 = copy.deepcopy(self.r1)
+        self.r2["review"] = R2 + ".md"
+        self.r2["size"]["parts"][3]["support"] = {"round": 2, "quote": "I read the full diff of round 2"}
+        self.r2["steps"][0]["code"]["text"][1] = "    return 3"
+        del self.r2["findings"][0]["asks"]
+
+    def check(self, walk):
+        path = os.path.join(self.task, walk["review"][:-3] + ".walk.json")
+        with open(path, "w", encoding="utf8") as f:
+            json.dump(walk, f)
+        return check_walk.check_file(path)
+
+    def one(self, walk, *words):
+        found = self.check(walk)
+        self.assertEqual(len(found), 1, found)
+        for w in words:
+            self.assertIn(w, found[0])
+
+    def test_good_walkthroughs_pass(self):
+        self.assertEqual(self.check(self.r1), [])
+        self.assertEqual(self.check(self.r2), [])
+
+    def test_one_changed_character_names_the_step(self):
+        for i, (good, bad) in ((0, ("return 2", "return 4")), (1, ("z = 1", "z = 7"))):
+            walk = copy.deepcopy(self.r1)
+            text = walk["steps"][i]["code"]["text"]
+            text[-1] = text[-1].replace(good, bad)
+            self.one(walk, f"steps[{i + 1}]", "excerpt is not in")
+
+    def test_exit_codes(self):
+        self.check(self.r1)
+        path = os.path.join(self.task, R1 + ".walk.json")
+        script = os.path.join(HERE, "..", "scripts", "check_walk.py")
+        ok = subprocess.run([sys.executable, script, path], capture_output=True, text=True)
+        self.assertEqual((ok.returncode, ok.stdout), (0, ""), ok.stderr)
+        self.r1["steps"][0]["code"]["text"][0] = "def b():"
+        self.check(self.r1)
+        self.assertEqual(subprocess.run([sys.executable, script, path], capture_output=True).returncode, 1)
+
+    def test_excerpt_edges(self):
+        code = self.r1["steps"][0]["code"]
+        code["text"] = ["return 2"]
+        self.one(self.r1, "excerpt is not in")  # part of a line is not a whole line
+        code["text"] = [""]
+        self.one(self.r1, "excerpt is not in")  # a blank line shows nothing
+        code["text"] = ["def a():", "    return 1"]
+        self.one(self.r1, "excerpt is not in")  # this is the base's text
+        code["side"] = "LEFT"
+        self.assertEqual(self.check(self.r1), [])
+        code["path"] = "src/none.py"
+        self.one(self.r1, "src/none.py is not in commit")
+
+    def test_findings_match_the_round(self):
+        walk = copy.deepcopy(self.r1)
+        del walk["steps"][0]
+        self.one(walk, "PR-COR-001 is in no step")
+        walk = copy.deepcopy(self.r1)
+        walk["steps"][0]["findings"].append("PR-COR-009")
+        self.one(walk, "PR-COR-009 is not a finding")
+        walk = copy.deepcopy(self.r1)
+        walk["findings"].pop()
+        self.one(walk, "no entry for PR-MNT-001")
+        walk = copy.deepcopy(self.r1)
+        walk["findings"].append(walk["findings"][0])
+        self.assertEqual(len(self.check(walk)), 2)
+        walk = copy.deepcopy(self.r1)
+        del walk["findings"][0]["asks"]
+        self.one(walk, "asks is missing")
+        self.r2["findings"][0]["asks"] = "Should it?"
+        self.one(self.r2, "a closed finding has no asks")
+
+    def test_size_adds_up(self):
+        walk = copy.deepcopy(self.r1)
+        walk["size"]["parts"][3]["lines"] -= 1
+        self.one(walk, "says 3 files and 3 lines, git says 3 and 4")
+        walk = copy.deepcopy(self.r1)
+        walk["size"]["lines"] += 1
+        self.one(walk, "size: says 7 files and 12 lines")
+        walk = copy.deepcopy(self.r1)
+        walk["size"]["parts"][3]["paths"] = ["src/a.py"]
+        self.assertTrue(any("no part holds" in v for v in self.check(walk)))
+        walk = copy.deepcopy(self.r1)
+        walk["size"]["parts"][2]["paths"].append("gone/*")
+        self.one(walk, "gone/* matches no changed file")
+        walk = copy.deepcopy(self.r1)
+        walk["size"]["parts"][2]["paths"].append("package-lock.json")
+        self.assertTrue(any("also in part 2" in v for v in self.check(walk)))
+
+    def test_a_label_cannot_shrink_the_part_to_read(self):
+        for kind in ("MOVED", "GENERATED", "LOCKFILE"):
+            walk = copy.deepcopy(self.r1)
+            walk["size"]["parts"][3]["class"] = kind
+            found = self.check(walk)
+            self.assertEqual(len(found), 3, found)
+            self.assertTrue(all("is LEFT-TO-READ, not " + kind in v for v in found))
+
+    def test_git_settings_do_not_change_the_classes(self):
+        want = check_walk.diff_files(self.base, self.h1)
+        self.assertEqual(want["src/a.py"], ("LEFT-TO-READ", 2))
+        self.assertEqual(want["lib/gen.js"][0], "GENERATED")
+        sh(self.repo, "config", "diff.renames", "copies")
+        try:
+            self.assertEqual(check_walk.diff_files(self.base, self.h1), want)
+        finally:
+            sh(self.repo, "config", "--unset", "diff.renames")
+
+    def test_a_histogram_setting_does_not_change_the_count(self):
+        # Git's algorithms disagree on this file, so the pinned one shows in the count.
+        sh(self.repo, "checkout", "-q", "-b", "counts", self.h2)
+        old = put(self.repo, {"src/n.txt": "\n".join("abcabba") + "\n"})
+        new = put(self.repo, {"src/n.txt": "\n".join("cbabac") + "\n"})
+        sh(self.repo, "checkout", "-q", "later")
+        sh(self.repo, "config", "diff.algorithm", "histogram")
+        try:
+            self.assertEqual(check_walk.diff_files(old, new)["src/n.txt"][1], 5)
+        finally:
+            sh(self.repo, "config", "--unset", "diff.algorithm")
+
+    def test_a_moved_file_with_one_edit_is_left_to_read(self):
+        sh(self.repo, "checkout", "-q", "-b", "edited", self.h2)
+        head = put(self.repo, {"src/new.py": "x = 1\ny = 3\n"})
+        sh(self.repo, "checkout", "-q", "later")
+        files = check_walk.diff_files(self.base, head)
+        self.assertEqual((files["src/new.py"][0], files["src/old.py"][0]), ("LEFT-TO-READ", "LEFT-TO-READ"))
+
+    def test_checked_values_need_a_record(self):
+        part = self.r1["size"]["parts"][3]
+        del part["checked"]
+        self.assertTrue(any("checked is missing" in v for v in self.check(self.r1)))
+        part["checked"] = "READ"
+        del part["support"]
+        self.one(self.r1, "support is missing")
+        part["checked"] = "SKIMMED"
+        self.assertTrue(any("'SKIMMED' is not one of" in v for v in self.check(self.r1)))
+        part.update(checked="NOT-READ")
+        self.assertEqual(self.check(self.r1), [])
+
+    def test_rest_is_never_a_machine_check(self):
+        self.r1["size"]["parts"][3]["checked"] = "COMPARED"
+        self.one(self.r1, "a REST part is READ or NOT-READ")
+
+    def test_support_is_a_quote_from_the_record(self):
+        step = self.r1["steps"][1]
+        step["support"] = {"round": 1, "quote": "I read every line twice"}
+        self.one(self.r1, "the quote is not in")
+        step["support"] = {"round": 2, "quote": "I read the full diff of round 2"}
+        self.one(self.r1, "no review file of this PR for round 2")  # a later round is not a record yet
+        del step["support"]
+        self.one(self.r1, "findings is missing", "support is missing")
+        step["support"] = {"round": 1, "quote": "I read the full diff of round 1"}
+        del step["code"]
+        step["no_code"] = "NO-LOCATION"
+        self.one(self.r1, "support needs code")
+
+    def test_only_a_size_part_may_cite_the_verdict(self):
+        basis = {"round": 1, "quote": "every changed line read"}
+        self.r1["size"]["parts"][3]["support"] = basis
+        self.assertEqual(self.check(self.r1), [])
+        self.r1["steps"][1]["support"] = basis
+        self.one(self.r1, "steps[2]", "the quote is not in")
+
+    def test_a_table_header_is_not_a_record(self):
+        for quote in ("| Criterion | Changed surface |", "|-----------|-----------------|"):
+            self.r1["steps"][1]["support"] = {"round": 1, "quote": quote}
+            self.one(self.r1, "the quote is not in")
+
+    def test_a_finding_from_a_local_round_keeps_its_location(self):
+        # A task can start with a branch review and go on with the PR, and the PR round then carries
+        # findings whose entries live in the local file.
+        local, pr = "pr-review-local-20261203-r1", "pr-review-PR8-20261204-r2"
+        self.text(local, REVIEW.format(head=self.h1, base=self.base, k=1, prior="", opened="PR-TST-001, PR-TST-002",
+                                       closed="—", carried="—", rows="",
+                                       findings=entry("PR-TST-001", "`.adp/t/audit-log.md`") + entry("PR-TST-002", "`src/a.py:2`")))
+        self.text(pr, REVIEW.format(head=self.h1, base=self.base, k=2, prior="", opened="—", closed="—",
+                                    carried="PR-TST-001, PR-TST-002", rows="", findings="No findings.\n"))
+        walk = copy.deepcopy(self.r1)
+        walk["review"] = pr + ".md"
+        walk["size"]["parts"][1].update(checked="NOT-READ")
+        del walk["size"]["parts"][1]["support"]
+        walk["size"]["parts"][3]["support"] = {"round": 2, "quote": "I read the full diff of round 2"}
+        walk["steps"] = [dict(self.r1["steps"][2], findings=["PR-TST-001"]), dict(self.r1["steps"][0], findings=["PR-TST-002"])]
+        walk["findings"] = [dict(self.r1["findings"][0], id=i) for i in ("PR-TST-001", "PR-TST-002")]
+        self.assertEqual(self.check(walk), [])
+        del walk["steps"][1]["code"]
+        walk["steps"][1]["no_code"] = "NOT-COMMITTED"
+        self.one(walk, "src/a.py is committed, so the step needs an excerpt")
+
+    def test_an_earlier_round_covers_only_unchanged_files(self):
+        self.assertEqual(self.r2["steps"][1]["support"]["round"], 1)
+        self.assertEqual(self.check(self.r2), [])
+        self.r2["size"]["parts"][3]["support"]["round"] = 1
+        self.r2["size"]["parts"][3]["support"]["quote"] = "I read the full diff of round 1"
+        self.one(self.r2, "src/a.py changed after round 1")
+
+    def test_no_code_only_where_no_code_exists(self):
+        step = self.r1["steps"][0]
+        code = step.pop("code")
+        step["no_code"] = "NOT-COMMITTED"
+        self.one(self.r1, "src/a.py is committed, so the step needs an excerpt")
+        step["code"] = code
+        self.one(self.r1, "every form matches")
+        del step["no_code"]
+        self.r1["steps"][2]["no_code"] = "NO-LOCATION"
+        self.one(self.r1, "no_code must be NOT-COMMITTED")
+
+    def test_references_resolve(self):
+        self.r1["flow"]["edges"][0]["to"] = "ghost"
+        self.one(self.r1, "flow.edges[1]: no box ghost")
+        del self.r1["flow"]["edges"]
+        self.assertEqual(self.check(self.r1), [])
+        self.r1["steps"][0]["boxes"] = ["ghost"]
+        self.one(self.r1, "steps[1]", "no box ghost")
+        self.r1["steps"][0]["boxes"] = ["a"]
+        self.r1["flow"]["boxes"].append(self.r1["flow"]["boxes"][0])
+        self.one(self.r1, "a appears twice")
+
+    def test_each_limit(self):
+        def over(change, word):
+            walk = copy.deepcopy(self.r1)
+            change(walk)
+            found = self.check(walk)
+            self.assertTrue(any(word in v for v in found), (word, found))
+        step = lambda w: w["steps"][0]
+        over(lambda w: w["steps"].extend([w["steps"][1]] * 4), "8 items, at most 7")
+        over(lambda w: w["flow"]["boxes"].extend({"id": f"b{i}", "label": "b", "changed": True} for i in range(7)), "9 items, at most 8")
+        over(lambda w: step(w).update(headline="x" * 71), "71 characters, at most 70")
+        over(lambda w: step(w).update(explanation="x" * 241), "241 characters, at most 240")
+        over(lambda w: step(w).update(findings=["PR-COR-001"] * 4), "4 items, at most 3")
+        over(lambda w: step(w)["code"].update(text=["x"] * 17), "17 items, at most 16")
+        for key in ("says", "asks", "closes"):
+            over(lambda w: w["findings"][0].update({key: "x" * 161}), "161 characters, at most 160")
+        table = lambda c, r, cell="x": {"columns": ["c"] * c, "rows": [{"cells": [cell] * c}] * r}
+        over(lambda w: w["findings"][0].update(comparison=table(5, 1)), "5 items, at most 4")
+        over(lambda w: w["findings"][0].update(comparison=table(2, 5)), "5 items, at most 4")
+        over(lambda w: w["findings"][0].update(comparison=table(2, 1, "x" * 61)), "61 characters, at most 60")
+        over(lambda w: w["findings"][0].update(comparison={"columns": ["a", "b"], "rows": [{"cells": ["1", "2", "3"]}]}), "does not fit 2")
+        over(lambda w: w["findings"][0].update(comparison={"columns": ["a", "b"], "rows": [{"cells": ["1", "2"], "wrong": [2]}]}), "does not fit 2")
+
+    def test_broken_files_give_one_line(self):
+        path = os.path.join(self.task, R1 + ".walk.json")
+        with open(path, "w", encoding="utf8") as f:
+            f.write("{")
+        self.assertIn("not valid JSON", check_walk.check_file(path)[0])
+        self.r1["review"] = R2 + ".md"
+        with open(path, "w", encoding="utf8") as f:
+            json.dump(self.r1, f)
+        self.assertIn("does not match this file's name", check_walk.check_file(path)[0])
+        with open(path, "w", encoding="utf8") as f:
+            f.write("[]")
+        self.assertIn("is not of type object", check_walk.check_file(path)[0])
+
+    def test_sizes_prints_each_file(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            check_walk.main(["--sizes", self.base, self.h1])
+        lines = out.getvalue().splitlines()
+        self.assertEqual(lines[-1], "total\t11\t7 files")
+        self.assertIn("LOCKFILE\t1\tpackage-lock.json", lines)
+
+    def test_it_runs_from_a_subfolder(self):
+        self.check(self.r1)
+        os.chdir(os.path.join(self.repo, "src"))
+        try:
+            self.assertEqual(check_walk.check_file(os.path.join(self.task, R1 + ".walk.json")), [])
+        finally:
+            os.chdir(self.repo)
+
+
+class Samples(unittest.TestCase):
+    def test_samples_fit_the_schema(self):
+        files = glob.glob(os.path.join(HERE, "..", "examples", "walkthroughs", "*.walk.json"))
+        self.assertEqual(len(files), 2)
+        for path in files:
+            with open(path, encoding="utf8") as f:
+                self.assertEqual(list(check_walk.violations(json.load(f), SCHEMA, SCHEMA)), [], path)
+
+
+if __name__ == "__main__":
+    unittest.main()

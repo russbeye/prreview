@@ -1,0 +1,489 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adp-pr-walk/1",
+  "title": "ADP PR Walkthrough",
+  "description": "The shape of one pr-review-*.walk.json file. It orders one review round into steps for a reader. The review file beside it stays the system of record: severity, confidence, status, head, and base are read from there. scripts/check_walk.py applies this schema and then checks the file against git and the review file. Every text is plain text, and an excerpt is untrusted text from the diff.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "review",
+    "size",
+    "flow",
+    "steps",
+    "findings"
+  ],
+  "properties": {
+    "schema": {
+      "const": "adp-pr-walk/1"
+    },
+    "review": {
+      "type": "string",
+      "description": "The name of the review file beside this file.",
+      "pattern": "^pr-review-(PR[0-9]+|local)-[0-9]{8}-r[0-9]+\\.md$"
+    },
+    "size": {
+      "type": "object",
+      "description": "The whole diff from the merge base to the head, with the counts that GitHub shows. Lines are added plus removed lines. A renamed file counts as one removed file and one added file.",
+      "additionalProperties": false,
+      "required": [
+        "files",
+        "lines",
+        "parts"
+      ],
+      "properties": {
+        "files": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/part"
+          },
+          "maxItems": 8
+        }
+      }
+    },
+    "flow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "boxes"
+      ],
+      "properties": {
+        "boxes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/box"
+          },
+          "maxItems": 8,
+          "description": "In reading order. The file holds no layout, so the screen owns the drawing."
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/edge"
+          },
+          "maxItems": 12,
+          "description": "Absent or empty when the order of the boxes shows the path."
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/step"
+      },
+      "maxItems": 7,
+      "description": "In reading order."
+    },
+    "findings": {
+      "type": "array",
+      "minItems": 0,
+      "items": {
+        "$ref": "#/$defs/finding"
+      },
+      "maxItems": 21,
+      "description": "One entry for each finding that the round opens, carries open, or closes."
+    }
+  },
+  "$defs": {
+    "findingId": {
+      "type": "string",
+      "pattern": "^PR-(COR|SEC|CON|TST|PERF|OPS|MNT|ADP)-[0-9]{3,}$"
+    },
+    "boxId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,23}$"
+    },
+    "lockfileName": {
+      "description": "The base names that make a file a LOCKFILE.",
+      "enum": [
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "bun.lock",
+        "bun.lockb",
+        "deno.lock",
+        "Cargo.lock",
+        "poetry.lock",
+        "uv.lock",
+        "pdm.lock",
+        "Pipfile.lock",
+        "Gemfile.lock",
+        "composer.lock",
+        "go.sum",
+        "mix.lock",
+        "flake.lock",
+        "gradle.lockfile",
+        "packages.lock.json",
+        "Package.resolved",
+        "pubspec.lock",
+        "Podfile.lock"
+      ]
+    },
+    "support": {
+      "type": "object",
+      "description": "The record behind a checked value or a cleared step. It shows that the record exists. It does not prove that the reviewer read every line.",
+      "additionalProperties": false,
+      "required": [
+        "round",
+        "quote"
+      ],
+      "properties": {
+        "round": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The round of the same PR whose review file holds the quote."
+        },
+        "quote": {
+          "type": "string",
+          "minLength": 12,
+          "maxLength": 300,
+          "description": "A verbatim piece of one Quality Coverage row or Prior Findings line. A size part may also quote the Confidence basis of the Review Verdict."
+        }
+      }
+    },
+    "part": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "class",
+        "paths",
+        "files",
+        "lines",
+        "checked"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "class": {
+          "enum": [
+            "MOVED",
+            "LOCKFILE",
+            "GENERATED",
+            "LEFT-TO-READ"
+          ],
+          "description": "What git proves about the files. MOVED is an added file with the same content as a deleted one. LOCKFILE is a name on the lockfileName list. GENERATED has the linguist-generated attribute at the base commit. Every other file is LEFT-TO-READ. Only this value takes a file out of the part left to read."
+        },
+        "paths": {
+          "description": "Exact paths or * patterns, or REST for every file that no other part names.",
+          "oneOf": [
+            {
+              "const": "REST"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          ]
+        },
+        "files": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "checked": {
+          "enum": [
+            "READ",
+            "COMPARED",
+            "REBUILT",
+            "NOT-READ"
+          ],
+          "description": "What the reviewer did with the files. READ: read the diff of each file. COMPARED: compared each file with its source by a command. REBUILT: ran the command that makes the file and compared the result. NOT-READ: none of these. This value never takes a file out of the part left to read."
+        },
+        "support": {
+          "$ref": "#/$defs/support"
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "checked": {
+              "const": "NOT-READ"
+            }
+          }
+        },
+        {
+          "required": [
+            "support"
+          ]
+        }
+      ]
+    },
+    "box": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "changed"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/boxId"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "changed": {
+          "type": "boolean",
+          "description": "True when the diff changes this place."
+        }
+      }
+    },
+    "edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/boxId"
+        },
+        "to": {
+          "$ref": "#/$defs/boxId"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        }
+      }
+    },
+    "code": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "side",
+        "line",
+        "text"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "side": {
+          "enum": [
+            "RIGHT",
+            "LEFT"
+          ],
+          "description": "RIGHT is the head. LEFT is the merge base."
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "A hint for the first line. The text pins the excerpt."
+        },
+        "text": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "description": "Whole adjacent lines, verbatim, one string for each line."
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "description": "A step has findings or support, and code or no_code. A cleared step always has code.",
+      "additionalProperties": false,
+      "required": [
+        "headline",
+        "explanation",
+        "boxes"
+      ],
+      "properties": {
+        "headline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 70
+        },
+        "explanation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "boxes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/boxId"
+          },
+          "maxItems": 8
+        },
+        "findings": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/findingId"
+          },
+          "maxItems": 3
+        },
+        "support": {
+          "$ref": "#/$defs/support",
+          "description": "Present on a cleared step, which has no finding."
+        },
+        "code": {
+          "$ref": "#/$defs/code"
+        },
+        "no_code": {
+          "enum": [
+            "NOT-COMMITTED",
+            "NO-LOCATION"
+          ],
+          "description": "Why a finding step shows no code. A screen shows one fixed sentence. NOT-COMMITTED: \"No code to show: the PR does not commit this file.\" NO-LOCATION: \"No code to show: this finding is not about one file.\""
+        }
+      },
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": [
+                "findings"
+              ]
+            },
+            {
+              "required": [
+                "support"
+              ]
+            }
+          ]
+        },
+        {
+          "oneOf": [
+            {
+              "required": [
+                "code"
+              ]
+            },
+            {
+              "required": [
+                "no_code"
+              ]
+            }
+          ]
+        }
+      ],
+      "dependentRequired": {
+        "support": [
+          "code"
+        ]
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "says",
+        "closes"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/findingId"
+        },
+        "says": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "The Claim in one plain sentence."
+        },
+        "asks": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "A question that the developer can answer, such as \"Should ...?\". Absent when the round closes the finding."
+        },
+        "closes": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "What closes the finding, from its Suggested fix. For a finding that the round closes, what closed it."
+        },
+        "comparison": {
+          "type": "object",
+          "description": "What the code should do against what it does at the head.",
+          "additionalProperties": false,
+          "required": [
+            "columns",
+            "rows"
+          ],
+          "properties": {
+            "columns": {
+              "type": "array",
+              "minItems": 2,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "maxItems": 4
+            },
+            "rows": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "cells"
+                ],
+                "properties": {
+                  "cells": {
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60
+                    },
+                    "maxItems": 4
+                  },
+                  "wrong": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "maxItems": 4,
+                    "description": "The positions of the cells that show the defect, from 0. Absent or empty when none does."
+                  }
+                }
+              },
+              "maxItems": 4
+            }
+          }
+        }
+      }
+    }
+  }
+}
