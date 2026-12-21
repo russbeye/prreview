@@ -30,9 +30,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCHEMA = os.path.join(HERE, "..", "schemas", "pr-walk.schema.json")
 ID = r"PR-[A-Z]+-\d{3,}"
 # A personal git setting or the PR's own .gitmodules can change the counts or drop a path, so we pin
-# each one that does. GitHub counts with myers.
-DIFF = ["diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--diff-algorithm=myers", "--ignore-submodules=none",
-        "--no-relative", "-z"]
+# each one that does. GitHub counts with myers. We turn diff.relative off with a setting and not with
+# --no-relative, because git before 2.28 rejects that option and ignores the unknown setting.
+DIFF = ["-c", "diff.relative=false", "diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--diff-algorithm=myers",
+        "--ignore-submodules=none", "-z"]
 TYPES = {"object": dict, "array": list, "string": str, "integer": int, "boolean": bool}
 
 
@@ -160,19 +161,20 @@ def base_attributes(base, paths):
     Git also reads core.attributesFile and .git/info/attributes, and no flag turns those off. So we
     ask an empty bare repository that borrows this clone's objects, where neither personal file exists.
     """
-    objects = os.path.abspath(git("rev-parse", "--git-common-dir").strip()) + "/objects"
-    with tempfile.TemporaryDirectory() as tmp:
-        # A personal template could hold info/attributes, and a personal default could pick another hash.
-        git("init", "-q", "--bare", "--template=", "--object-format=" + git("rev-parse", "--show-object-format").strip(), tmp)
-        with open(os.path.join(tmp, "objects", "info", "alternates"), "w", encoding="utf8") as f:
-            f.write(objects + "\n")
-        try:
+    try:
+        objects = os.path.abspath(git("rev-parse", "--git-common-dir").strip()) + "/objects"
+        with tempfile.TemporaryDirectory() as tmp:
+            # A personal template could hold info/attributes, and a personal default could pick another hash.
+            git("init", "-q", "--bare", "--template=", "--object-format=" + git("rev-parse", "--show-object-format").strip(), tmp)
+            with open(os.path.join(tmp, "objects", "info", "alternates"), "w", encoding="utf8") as f:
+                f.write(objects + "\n")
             return git("-c", "core.attributesFile=/dev/null", "--git-dir", tmp, "check-attr", "--source", base, "-z",
                        "--stdin", "linguist-generated", stdin="\0".join(paths).encode("utf8", "surrogateescape"),
                        env=dict(os.environ, GIT_ATTR_NOSYSTEM="1")).split("\0")
-        except LookupError:
-            # Git before 2.41 cannot read attributes from a commit, so we leave every file to read.
-            return []
+    except LookupError:
+        # Git before 2.41 cannot read attributes from a commit, and git before 2.29 cannot pick the hash.
+        # So we leave every file to read.
+        return []
 
 
 def plain_count(pair):

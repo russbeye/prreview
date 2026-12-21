@@ -11,6 +11,7 @@ import glob
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -361,6 +362,22 @@ class Walk(unittest.TestCase):
             self.assertEqual(check_walk.diff_files(start, head)["vendor"][1], 4)
         finally:
             sh(self.repo, "checkout", "-q", "later")
+
+    def test_an_old_git_still_counts(self):
+        # A stand-in for git 2.27 and older, which lacks --no-relative, --object-format, and check-attr --source.
+        shim = os.path.join(self.repo, ".git", "oldgit")
+        os.makedirs(shim, exist_ok=True)
+        with open(os.path.join(shim, "git"), "w", encoding="utf8") as f:
+            f.write("#!/bin/sh\nfor a in \"$@\"; do case $a in --no-relative|--object-format=*|--source)"
+                    " echo usage >&2; exit 129;; esac; done\nexec " + shutil.which("git") + " \"$@\"\n")
+        os.chmod(os.path.join(shim, "git"), 0o755)
+        path = os.environ["PATH"]
+        os.environ["PATH"] = shim + os.pathsep + path
+        try:
+            files = check_walk.diff_files(self.base, self.h1)
+        finally:
+            os.environ["PATH"] = path
+        self.assertEqual((files["src/a.py"], files["lib/gen.js"][0]), (("LEFT-TO-READ", 2), "LEFT-TO-READ"))
 
     def test_a_moved_file_with_one_edit_is_left_to_read(self):
         sh(self.repo, "checkout", "-q", "-b", "edited", self.h2)
