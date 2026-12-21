@@ -273,6 +273,66 @@ class Walk(unittest.TestCase):
             sh(self.repo, "config", "--unset", "core.attributesFile")
             os.remove(info)
 
+    def test_a_submodule_setting_cannot_hide_a_change(self):
+        # The PR's own .gitmodules and two personal settings must all leave the file list alone.
+        sh(self.repo, "checkout", "-q", "-b", "sub", self.h2)
+        os.makedirs(os.path.join(self.repo, "sub"), exist_ok=True)
+        heads = []
+        for commit, modules in ((self.h1, ""), (self.h2, '[submodule "sub"]\n\tpath = sub\n\tignore = all\n')):
+            sh(self.repo, "update-index", "--add", "--cacheinfo", f"160000,{commit},sub")
+            heads.append(put(self.repo, {".gitmodules": modules or "\n"}))
+        try:
+            self.assertEqual(check_walk.diff_files(*heads)["sub"], ("LEFT-TO-READ", 2))
+        finally:
+            sh(self.repo, "checkout", "-q", "later")
+        sh(self.repo, "config", "diff.ignoreSubmodules", "all")
+        try:
+            self.assertIn("sub", check_walk.diff_files(*heads))
+        finally:
+            sh(self.repo, "config", "--unset", "diff.ignoreSubmodules")
+        sh(self.repo, "config", "diff.relative", "true")
+        os.chdir(os.path.join(self.repo, "src"))
+        try:
+            self.assertIn("lib/gen.js", check_walk.diff_files(self.base, self.h1))
+        finally:
+            os.chdir(self.repo)
+            sh(self.repo, "config", "--unset", "diff.relative")
+
+    def test_a_file_with_no_changed_line_counts_zero(self):
+        sh(self.repo, "checkout", "-q", "-b", "empty", self.h2)
+        start = put(self.repo, {".gitattributes": "*.py -diff\n"})
+        head = put(self.repo, {"src/__init__.py": ""})
+        os.chmod(os.path.join(self.repo, "src", "a.py"), 0o755)
+        mode = put(self.repo, {})
+        # Git reads the -diff line from the checked-out tree, so we stay on the branch that holds it.
+        try:
+            self.assertEqual(check_walk.diff_files(start, head)["src/__init__.py"][1], 0)
+            self.assertEqual(check_walk.diff_files(head, mode)["src/a.py"][1], 0)
+        finally:
+            sh(self.repo, "checkout", "-q", "later")
+        # A personal threshold also reaches the second count, which runs outside the repository.
+        setting = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.bigFileThreshold", "GIT_CONFIG_VALUE_0": "10"}
+        os.environ.update(setting)
+        try:
+            self.assertEqual(check_walk.diff_files(self.base, self.h1)["src/a.py"][1], 2)
+        finally:
+            for key in setting:
+                del os.environ[key]
+
+    def test_a_personal_attributes_file_cannot_class_a_file(self):
+        personal = os.path.join(self.repo, ".git", "personal")
+        info = os.path.join(self.repo, ".git", "info", "attributes")
+        sh(self.repo, "config", "core.attributesFile", personal)
+        try:
+            for path in (personal, info):
+                with open(path, "w", encoding="utf8") as f:
+                    f.write("src/a.py linguist-generated\n")
+                files = check_walk.diff_files(self.base, self.h1)
+                self.assertEqual((files["src/a.py"][0], files["lib/gen.js"][0]), ("LEFT-TO-READ", "GENERATED"))
+                os.remove(path)
+        finally:
+            sh(self.repo, "config", "--unset", "core.attributesFile")
+
     def test_a_moved_file_with_one_edit_is_left_to_read(self):
         sh(self.repo, "checkout", "-q", "-b", "edited", self.h2)
         head = put(self.repo, {"src/new.py": "x = 1\ny = 3\n"})

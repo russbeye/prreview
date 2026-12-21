@@ -29,13 +29,15 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCHEMA = os.path.join(HERE, "..", "schemas", "pr-walk.schema.json")
 ID = r"PR-[A-Z]+-\d{3,}"
-# A personal git setting can change the counts, so we pin each one that does. GitHub counts with myers.
-DIFF = ["diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--diff-algorithm=myers", "-z"]
+# A personal git setting or the PR's own .gitmodules can change the counts or drop a path, so we pin
+# each one that does. GitHub counts with myers.
+DIFF = ["diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--diff-algorithm=myers", "--ignore-submodules=none",
+        "--no-relative", "-z"]
 TYPES = {"object": dict, "array": list, "string": str, "integer": int, "boolean": bool}
 
 
-def git(*args, stdin=None):
-    r = subprocess.run(["git", *args], input=stdin, capture_output=True)
+def git(*args, stdin=None, env=None):
+    r = subprocess.run(["git", *args], input=stdin, capture_output=True, env=env)
     if r.returncode:
         raise LookupError(r.stderr.decode("utf8", "replace").strip().split("\n")[0])
     return r.stdout.decode("utf8", "surrogateescape")
@@ -122,14 +124,7 @@ def diff_files(base, head):
             sizes[path] = plain_count(blobs[path])
         else:
             sizes[path] = int(added) + int(removed)
-    try:
-        # This command reads a path from the current folder, and a diff path starts at the root.
-        root = git("rev-parse", "--show-cdup").strip() or "."
-        attrs = git("-C", root, "check-attr", "--source", base, "-z", "--stdin", "linguist-generated",
-                    stdin="\0".join(sizes).encode("utf8", "surrogateescape")).split("\0")
-    except LookupError:
-        # Git before 2.41 cannot read attributes from a commit, so we leave every file to read.
-        attrs = []
+    attrs = base_attributes(base, list(sizes))
     generated = {p for p, v in zip(attrs[::3], attrs[2::3]) if v in ("set", "true")}
     with open(SCHEMA, encoding="utf8") as f:
         locks = json.load(f)["$defs"]["lockfileName"]["enum"]
@@ -159,6 +154,26 @@ def nul_blobs(ids):
     return found
 
 
+def base_attributes(base, paths):
+    """Return git check-attr output for linguist-generated, read from the .gitattributes of base alone.
+
+    Git also reads core.attributesFile and .git/info/attributes, and no flag turns those off. So we
+    ask an empty bare repository that borrows this clone's objects, where neither personal file exists.
+    """
+    objects = os.path.abspath(git("rev-parse", "--git-common-dir").strip()) + "/objects"
+    with tempfile.TemporaryDirectory() as tmp:
+        git("init", "-q", "--bare", tmp)
+        with open(os.path.join(tmp, "objects", "info", "alternates"), "w", encoding="utf8") as f:
+            f.write(objects + "\n")
+        try:
+            return git("-c", "core.attributesFile=/dev/null", "--git-dir", tmp, "check-attr", "--source", base, "-z",
+                       "--stdin", "linguist-generated", stdin="\0".join(paths).encode("utf8", "surrogateescape"),
+                       env=dict(os.environ, GIT_ATTR_NOSYSTEM="1")).split("\0")
+        except LookupError:
+            # Git before 2.41 cannot read attributes from a commit, so we leave every file to read.
+            return []
+
+
 def plain_count(pair):
     """Return the changed lines between two blobs, counted outside the repository with no attributes."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -166,9 +181,15 @@ def plain_count(pair):
             with open(os.path.join(tmp, name), "wb") as f:
                 f.write(subprocess.run(["git", "cat-file", "blob", i], capture_output=True, check=True).stdout if i else b"")
         env = dict(os.environ, GIT_ATTR_NOSYSTEM="1", GIT_CEILING_DIRECTORIES=os.path.dirname(tmp))
-        r = subprocess.run(["git", "-c", "core.attributesFile=/dev/null", *DIFF, "--no-index", "--numstat", "a", "b"],
-                           cwd=tmp, env=env, capture_output=True, text=True)
+        # A low core.bigFileThreshold calls a text file binary for its size alone, so we lift it here.
+        r = subprocess.run(["git", "-c", "core.attributesFile=/dev/null", "-c", "core.bigFileThreshold=64g", *DIFF,
+                            "--no-index", "--numstat", "a", "b"], cwd=tmp, env=env, capture_output=True, text=True)
+    # Git prints nothing for two equal files, which happens on a mode change or an empty new file.
+    if not r.stdout:
+        return 0
     added, removed = r.stdout.split("\t")[:2]
+    if "-" in (added, removed):
+        raise LookupError(f"git cannot count the lines of blob {pair[1] or pair[0]}")
     return int(added) + int(removed)
 
 
