@@ -251,6 +251,28 @@ class Walk(unittest.TestCase):
         finally:
             sh(self.repo, "config", "--unset", "diff.algorithm")
 
+    def test_a_diff_attribute_cannot_hide_lines(self):
+        # The PR's own -diff line, a personal attributes file, and info/attributes must all leave the count alone.
+        sh(self.repo, "checkout", "-q", "-b", "hidden", self.h2)
+        head = put(self.repo, {"src/evil.py": "e = 1\n" * 200, "src/bin.dat": "a\0b\n" * 3,
+                               ".gitattributes": "lib/* linguist-generated\nsrc/evil.py -diff\n"})
+        try:
+            files = check_walk.diff_files(self.base, head)
+            self.assertEqual((files["src/evil.py"][1], files["src/bin.dat"][1]), (200, 0))
+        finally:
+            sh(self.repo, "checkout", "-q", "later")
+        personal = os.path.join(self.repo, ".git", "personal")
+        info = os.path.join(self.repo, ".git", "info", "attributes")
+        for path in (personal, info):
+            with open(path, "w", encoding="utf8") as f:
+                f.write("*.py -diff\n")
+        sh(self.repo, "config", "core.attributesFile", personal)
+        try:
+            self.assertEqual(check_walk.diff_files(self.base, self.h1)["src/a.py"][1], 2)
+        finally:
+            sh(self.repo, "config", "--unset", "core.attributesFile")
+            os.remove(info)
+
     def test_a_moved_file_with_one_edit_is_left_to_read(self):
         sh(self.repo, "checkout", "-q", "-b", "edited", self.h2)
         head = put(self.repo, {"src/new.py": "x = 1\ny = 3\n"})
@@ -326,6 +348,46 @@ class Walk(unittest.TestCase):
         self.r2["size"]["parts"][3]["support"]["round"] = 1
         self.r2["size"]["parts"][3]["support"]["quote"] = "I read the full diff of round 1"
         self.one(self.r2, "src/a.py changed after round 1")
+
+    def test_an_absent_earlier_head_fails_only_its_citation(self):
+        path = os.path.join(self.task, R1 + ".md")
+        with open(path, encoding="utf8") as f:
+            old = f.read()
+        self.r2["flow"]["edges"][0]["to"] = "ghost"
+        try:
+            with open(path, "w", encoding="utf8") as f:
+                f.write(old.replace(self.h1, "1" * 40))
+            found = self.check(self.r2)
+        finally:
+            with open(path, "w", encoding="utf8") as f:
+                f.write(old)
+        # Both citations of round 1 fail, and the unrelated error still shows.
+        self.assertEqual(len(found), 3, found)
+        self.assertEqual(sum("git cannot read a commit of round 1" in v for v in found), 2, found)
+        self.assertTrue(any("no box ghost" in v for v in found), found)
+
+    def test_a_star_is_the_only_special_character(self):
+        parts = self.r1["size"]["parts"]
+        parts[3].update(files=2, lines=3)
+        parts.insert(3, {"name": "Id", "class": "LEFT-TO-READ", "paths": ["src/[id]*"], "files": 1, "lines": 1,
+                         "checked": "NOT-READ"})
+        self.assertEqual(self.check(self.r1), [])
+        parts[3]["paths"] = ["src/?id?.py"]
+        self.assertTrue(any("matches no changed file" in v for v in self.check(self.r1)))
+
+    def test_a_committed_folder_is_not_a_missing_file(self):
+        path = os.path.join(self.task, R1 + ".md")
+        with open(path, encoding="utf8") as f:
+            old = f.read()
+        try:
+            with open(path, "w", encoding="utf8") as f:
+                f.write(old.replace("- **Location:** —", "- **Location:** `src/`"))
+            self.assertEqual(self.check(self.r1), [])
+            self.r1["steps"][3]["no_code"] = "NOT-COMMITTED"
+            self.one(self.r1, "no_code must be NO-LOCATION")
+        finally:
+            with open(path, "w", encoding="utf8") as f:
+                f.write(old)
 
     def test_no_code_only_where_no_code_exists(self):
         step = self.r1["steps"][0]

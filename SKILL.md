@@ -77,8 +77,9 @@ git diff <merge-base>...HEAD
 Read the FULL diff, not a summary. Record the head SHA and the base SHA.
 
 In PR mode, fetch the head even when its branch is gone, which is the case for a merged or closed
-PR: `git fetch origin pull/<n>/head:refs/pr/<n>`. The review judges that head SHA and nothing
-newer.
+PR. Fetch the base SHA in the same command, because the base branch on GitHub can be ahead of the
+clone: `git fetch origin pull/<n>/head:refs/pr/<n> <base SHA>`. The review judges that head SHA and
+nothing newer.
 
 ### Step 1a. Locate the working tree and the record
 
@@ -200,7 +201,8 @@ files. Run it once on the reviewed head. In the same message as the test command
 `references/adp-checks.md`, `references/finding-conventions.md`, and `references/walkthrough.md`
 with one Read call each, because Steps 6 and 8 apply them. Also in that message, run
 `python3 <this skill's directory>/scripts/check_walk.py --sizes <base> <head>` in the repository. It
-prints the class and the changed lines of each file, which the walkthrough needs.
+prints the class and the changed lines of each file, which the walkthrough needs. When it says that
+git cannot read the diff, run `git fetch origin <base> <head>` and run it once more.
 When the working tree is not at the head, run it in a detached worktree in the scratchpad:
 `git worktree add --detach <scratchpad>/<repo>-pr<n> <head>`.
 Remove the worktree, and the `refs/pr/<n>` ref from Step 1, when the run ends. Record the command, the pass count, the fail count, and

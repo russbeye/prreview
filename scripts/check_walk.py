@@ -18,13 +18,13 @@ We derive the class of each file from git alone. A comment in the diff could tal
 a reviewer into calling a file generated, and a PR can edit its own .gitattributes.
 So we read that attribute from the merge base.
 """
-import fnmatch
 import glob
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCHEMA = os.path.join(HERE, "..", "schemas", "pr-walk.schema.json")
@@ -97,21 +97,31 @@ def violations(value, rule, root, at="file"):
 def diff_files(base, head):
     """Return the class and the changed lines of each path in the diff, as GitHub shows the diff."""
     base = git("merge-base", base, head).strip()
-    sizes = {}
-    for row in git(*DIFF, "--numstat", base, head).split("\0")[:-1]:
-        added, removed, path = row.split("\t", 2)
-        # Git prints a dash for a binary file, which has no lines to count.
-        sizes[path] = sum(int(n) for n in (added, removed) if n != "-")
     raw = git(*DIFF, "--raw", "--no-abbrev", base, head).split("\0")[:-1]
-    gone, new = {}, {}
+    gone, new, blobs = {}, {}, {}
     for meta, path in zip(raw[::2], raw[1::2]):
         old_mode, mode, old_blob, blob, status = meta.lstrip(":").split(" ")
+        # A submodule entry names a commit, which has no lines and may not be in this clone.
+        blobs[path] = [b if m != "160000" and b.strip("0") else None for b, m in ((old_blob, old_mode), (blob, mode))]
         if status == "D":
             gone[path] = (old_mode, old_blob)
         elif status == "A":
             new[path] = (mode, blob)
     both = set(gone.values()) & set(new.values())
     moved = {p for p, key in [*gone.items(), *new.items()] if key in both}
+    # A PR can mark its own file -diff, and so can a personal attributes file. Git then prints a dash in
+    # place of the count, and --text does not change that. So we make the binary call with git's own
+    # default test, and we count a text file that git calls binary again where no attribute applies.
+    binary = nul_blobs([b for pair in blobs.values() for b in pair if b])
+    sizes = {}
+    for row in git(*DIFF, "--numstat", base, head).split("\0")[:-1]:
+        added, removed, path = row.split("\t", 2)
+        if binary.intersection(blobs[path]):
+            sizes[path] = 0
+        elif added == "-":
+            sizes[path] = plain_count(blobs[path])
+        else:
+            sizes[path] = int(added) + int(removed)
     try:
         # This command reads a path from the current folder, and a diff path starts at the root.
         root = git("rev-parse", "--show-cdup").strip() or "."
@@ -133,11 +143,40 @@ def diff_files(base, head):
     return {p: (kind(p), n) for p, n in sizes.items()}
 
 
-def blob(commit, path):
-    """Return the blob id of path at commit, or None when the commit holds no such file."""
+def nul_blobs(ids):
+    """Return the ids among ids whose first 8000 bytes hold a NUL, which is how git spots a binary file."""
+    r = subprocess.run(["git", "cat-file", "--batch"], input="".join(i + "\n" for i in ids).encode(), capture_output=True)
+    out, at, found = r.stdout, 0, set()
+    for i in ids:
+        end = out.index(b"\n", at)
+        head = out[at:end].split(b" ")
+        if len(head) != 3:
+            raise LookupError(out[at:end].decode("utf8", "replace"))
+        size = int(head[2])
+        if b"\0" in out[end + 1:end + 1 + min(size, 8000)]:
+            found.add(i)
+        at = end + 2 + size
+    return found
+
+
+def plain_count(pair):
+    """Return the changed lines between two blobs, counted outside the repository with no attributes."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, i in zip("ab", pair):
+            with open(os.path.join(tmp, name), "wb") as f:
+                f.write(subprocess.run(["git", "cat-file", "blob", i], capture_output=True, check=True).stdout if i else b"")
+        env = dict(os.environ, GIT_ATTR_NOSYSTEM="1", GIT_CEILING_DIRECTORIES=os.path.dirname(tmp))
+        r = subprocess.run(["git", "-c", "core.attributesFile=/dev/null", *DIFF, "--no-index", "--numstat", "a", "b"],
+                           cwd=tmp, env=env, capture_output=True, text=True)
+    added, removed = r.stdout.split("\t")[:2]
+    return int(added) + int(removed)
+
+
+def blob(commit, path, kind="blob"):
+    """Return the id of path at commit, or None when the commit holds no such entry of that kind."""
     for row in git("ls-tree", "--full-tree", "-z", commit, "--", ":(literal)" + path).split("\0")[:-1]:
         meta, name = row.split("\t", 1)
-        if name == path and meta.split(" ")[1] == "blob":
+        if name == path and meta.split(" ")[1] == kind:
             return meta.split(" ")[2]
     return None
 
@@ -194,11 +233,16 @@ def check_support(at, support, paths, now, rounds, review, basis=False):
     if support["round"] == now:
         return
     # An old check says nothing about a file that changed after it.
-    pairs = [(git("merge-base", old["base"], old["head"]).strip(), git("merge-base", review["base"], review["head"]).strip()),
-             (old["head"], review["head"])]
-    for path in paths:
-        if any(blob(a, path) != blob(b, path) for a, b in pairs):
-            yield f"{at}: {path} changed after round {support['round']}"
+    try:
+        pairs = [(git("merge-base", old["base"], old["head"]).strip(), git("merge-base", review["base"], review["head"]).strip()),
+                 (old["head"], review["head"])]
+        changed = [p for p in paths if any(blob(a, p) != blob(b, p) for a, b in pairs)]
+    except LookupError as e:
+        # A force-push can take an earlier head out of the clone. Only the citations of that round fail.
+        yield f"{at}: git cannot read a commit of round {support['round']}, so cite this round: {e}"
+        return
+    for path in changed:
+        yield f"{at}: {path} changed after round {support['round']}"
 
 
 def check_size(size, files, support):
@@ -209,7 +253,9 @@ def check_size(size, files, support):
         if part["paths"] == "REST":
             continue
         for pattern in part["paths"]:
-            hits = [p for p in files if p == pattern] or fnmatch.filter(files, pattern)
+            # Only a star is special, because a path such as app/[id]/page.ts is common.
+            star = re.compile(".*".join(map(re.escape, pattern.split("*"))))
+            hits = [p for p in files if star.fullmatch(p)]
             if not hits:
                 yield f"{at}: {pattern} matches no changed file"
             for p in hits:
@@ -289,7 +335,9 @@ def check_steps(walk, review, folder, support):
             elif not any("".join(code["text"])) or not any(lines[k:k + n] == code["text"] for k in range(len(lines) - n + 1)):
                 yield f"{at}: the excerpt is not in {code['path']} at {commit[:7]}"
         else:
-            paths = locations(ids, folder)
+            # A folder is not a line of code, so a Location that names only a folder has no file to show.
+            paths = {p for p in locations(ids, folder)
+                     if not any(blob(c, p.rstrip("/"), "tree") for c in (review["head"], base))}
             for p in sorted(paths):
                 if blob(review["head"], p) or blob(base, p):
                     yield f"{at}: {p} is committed, so the step needs an excerpt"
