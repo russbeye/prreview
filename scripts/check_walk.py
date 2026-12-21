@@ -103,8 +103,7 @@ def diff_files(base, head):
     gone, new, blobs = {}, {}, {}
     for meta, path in zip(raw[::2], raw[1::2]):
         old_mode, mode, old_blob, blob, status = meta.lstrip(":").split(" ")
-        # A submodule entry names a commit, which has no lines and may not be in this clone.
-        blobs[path] = [b if m != "160000" and b.strip("0") else None for b, m in ((old_blob, old_mode), (blob, mode))]
+        blobs[path] = [(b if b.strip("0") else None, m) for b, m in ((old_blob, old_mode), (blob, mode))]
         if status == "D":
             gone[path] = (old_mode, old_blob)
         elif status == "A":
@@ -114,11 +113,12 @@ def diff_files(base, head):
     # A PR can mark its own file -diff, and so can a personal attributes file. Git then prints a dash in
     # place of the count, and --text does not change that. So we make the binary call with git's own
     # default test, and we count a text file that git calls binary again where no attribute applies.
-    binary = nul_blobs([b for pair in blobs.values() for b in pair if b])
+    # A submodule entry names a commit, which is not a blob and may not be in this clone.
+    binary = nul_blobs([b for pair in blobs.values() for b, m in pair if b and m != "160000"])
     sizes = {}
     for row in git(*DIFF, "--numstat", base, head).split("\0")[:-1]:
         added, removed, path = row.split("\t", 2)
-        if binary.intersection(blobs[path]):
+        if binary.intersection(b for b, _ in blobs[path]):
             sizes[path] = 0
         elif added == "-":
             sizes[path] = plain_count(blobs[path])
@@ -162,7 +162,8 @@ def base_attributes(base, paths):
     """
     objects = os.path.abspath(git("rev-parse", "--git-common-dir").strip()) + "/objects"
     with tempfile.TemporaryDirectory() as tmp:
-        git("init", "-q", "--bare", tmp)
+        # A personal template could hold info/attributes, and a personal default could pick another hash.
+        git("init", "-q", "--bare", "--template=", "--object-format=" + git("rev-parse", "--show-object-format").strip(), tmp)
         with open(os.path.join(tmp, "objects", "info", "alternates"), "w", encoding="utf8") as f:
             f.write(objects + "\n")
         try:
@@ -175,11 +176,21 @@ def base_attributes(base, paths):
 
 
 def plain_count(pair):
-    """Return the changed lines between two blobs, counted outside the repository with no attributes."""
+    """Return the changed lines between the two sides of a path, counted outside the repository with no attributes.
+
+    Each side is an id and a mode. Git shows a submodule side as one line that names its commit, so we
+    write that line in place of a blob.
+    """
     with tempfile.TemporaryDirectory() as tmp:
-        for name, i in zip("ab", pair):
+        for name, (i, mode) in zip("ab", pair):
+            if not i:
+                text = b""
+            elif mode == "160000":
+                text = f"Subproject commit {i}\n".encode()
+            else:
+                text = subprocess.run(["git", "cat-file", "blob", i], capture_output=True, check=True).stdout
             with open(os.path.join(tmp, name), "wb") as f:
-                f.write(subprocess.run(["git", "cat-file", "blob", i], capture_output=True, check=True).stdout if i else b"")
+                f.write(text)
         env = dict(os.environ, GIT_ATTR_NOSYSTEM="1", GIT_CEILING_DIRECTORIES=os.path.dirname(tmp))
         # A low core.bigFileThreshold calls a text file binary for its size alone, so we lift it here.
         r = subprocess.run(["git", "-c", "core.attributesFile=/dev/null", "-c", "core.bigFileThreshold=64g", *DIFF,
@@ -189,7 +200,7 @@ def plain_count(pair):
         return 0
     added, removed = r.stdout.split("\t")[:2]
     if "-" in (added, removed):
-        raise LookupError(f"git cannot count the lines of blob {pair[1] or pair[0]}")
+        raise LookupError(f"git cannot count the lines of blob {pair[1][0] or pair[0][0]}")
     return int(added) + int(removed)
 
 

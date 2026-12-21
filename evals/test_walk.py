@@ -333,6 +333,35 @@ class Walk(unittest.TestCase):
         finally:
             sh(self.repo, "config", "--unset", "core.attributesFile")
 
+    def test_a_git_template_or_object_format_cannot_class_a_file(self):
+        template = os.path.join(self.repo, ".git", "template")
+        os.makedirs(os.path.join(template, "info"), exist_ok=True)
+        with open(os.path.join(template, "info", "attributes"), "w", encoding="utf8") as f:
+            f.write("src/a.py linguist-generated\n")
+        for setting in ({"GIT_TEMPLATE_DIR": template},
+                        {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "init.defaultObjectFormat", "GIT_CONFIG_VALUE_0": "sha256"}):
+            os.environ.update(setting)
+            try:
+                files = check_walk.diff_files(self.base, self.h1)
+                self.assertEqual((files["src/a.py"][0], files["lib/gen.js"][0]), ("LEFT-TO-READ", "GENERATED"), setting)
+            finally:
+                for key in setting:
+                    del os.environ[key]
+
+    def test_a_file_that_becomes_a_submodule_keeps_its_count(self):
+        # Git counts the submodule side as one line, so a -diff line must not change that.
+        sh(self.repo, "checkout", "-q", "-b", "vendor", self.h2)
+        start = put(self.repo, {"vendor": "1\n2\n3\n"})
+        sh(self.repo, "rm", "-q", "--cached", "vendor")
+        os.remove(os.path.join(self.repo, "vendor"))
+        os.makedirs(os.path.join(self.repo, "vendor"))
+        sh(self.repo, "update-index", "--add", "--cacheinfo", f"160000,{self.h1},vendor")
+        head = put(self.repo, {".gitattributes": "lib/* linguist-generated\nvendor -diff\n"})
+        try:
+            self.assertEqual(check_walk.diff_files(start, head)["vendor"][1], 4)
+        finally:
+            sh(self.repo, "checkout", "-q", "later")
+
     def test_a_moved_file_with_one_edit_is_left_to_read(self):
         sh(self.repo, "checkout", "-q", "-b", "edited", self.h2)
         head = put(self.repo, {"src/new.py": "x = 1\ny = 3\n"})
