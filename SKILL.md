@@ -203,7 +203,8 @@ with one Read call each, because Steps 6 and 8 apply them. Also in that message,
 `python3 <this skill's directory>/scripts/check_walk.py --sizes <base> <head>` in the repository. It
 prints the class and the changed lines of each file, which the walkthrough needs. When it says that
 git cannot read the diff, run `git fetch origin <base> <head>` and run it once more.
-When the working tree is not at the head, run it in a detached worktree in the scratchpad:
+When the working tree is not at the head, run the test command and the size command in a detached
+worktree in the scratchpad:
 `git worktree add --detach <scratchpad>/<repo>-pr<n> <head>`.
 Remove the worktree, and the `refs/pr/<n>` ref from Step 1, when the run ends. Record the command, the pass count, the fail count, and
 the skip count in `## Inspected`. When you cannot find a command, record that in `## Notes` and
