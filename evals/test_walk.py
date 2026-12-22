@@ -549,6 +549,35 @@ class Walk(unittest.TestCase):
         self.assertEqual(list(check_walk.check_steps(walk, review, folder, None)),
                          ["steps[1] 'h': no_code must be NO-LOCATION"])
 
+    def test_a_path_that_is_a_file_on_either_side_needs_an_excerpt(self):
+        # We build both commits from a scratch index, so the working tree and its branch stay as they are.
+        env = dict(ENV, GIT_INDEX_FILE=os.path.join(self.repo, ".git", "types-index"))
+        run = lambda *a, text=None: subprocess.run(["git", *a], cwd=self.repo, env=env, input=text, check=True,
+                                                   capture_output=True, text=True).stdout.strip()
+        file = lambda text: run("hash-object", "-w", "--stdin", text=text)
+
+        def commit(entries, parent):
+            run("read-tree", "--empty")
+            for mode, sha, path in entries:
+                run("update-index", "--add", "--cacheinfo", f"{mode},{sha},{path}")
+            return run("commit-tree", "-p", parent, "-m", "x", run("write-tree"))
+        gitlink = ("160000", self.h1)
+        before = commit([(*gitlink, "vend"), ("100644", file("w = 1\n"), "was/x.py"), ("100644", file("b = 1\n"), "back")], self.h2)
+        after = commit([("100644", file("v = 1\n"), "vend"), ("100644", file("w = 2\n"), "was"), (*gitlink, "back")], before)
+        folder = os.path.join(self.task, "types")
+        os.makedirs(folder, exist_ok=True)
+        review = os.path.join(folder, "pr-review-PR9-20261201-r1.md")
+        ids = {"vend": "PR-COR-101", "was": "PR-COR-102", "back": "PR-COR-103"}
+        with open(review, "w", encoding="utf8") as f:
+            f.write(REVIEW.format(head=after, base=before, k=1, prior="", opened=", ".join(ids.values()), closed="—",
+                                  carried="—", rows="", findings="".join(entry(i, f"`{p}`") for p, i in ids.items())))
+        for path, fid in ids.items():
+            walk = {"flow": {"boxes": [{"id": "s", "label": "s", "changed": True}]},
+                    "steps": [{"headline": "h", "boxes": ["s"], "findings": [fid], "no_code": "NO-LOCATION"}],
+                    "findings": [{"id": i, "says": "s", "asks": "a"} for i in ids.values()]}
+            found = list(check_walk.check_steps(walk, check_walk.read_review(review), folder, None))
+            self.assertIn(f"steps[1] 'h': {path} is committed, so the step needs an excerpt", found, path)
+
     def test_no_code_only_where_no_code_exists(self):
         step = self.r1["steps"][0]
         code = step.pop("code")

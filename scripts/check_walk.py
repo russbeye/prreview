@@ -375,9 +375,11 @@ def check_steps(walk, review, folder, support):
             elif not any("".join(code["text"])) or not any(lines[k:k + n] == code["text"] for k in range(len(lines) - n + 1)):
                 yield f"{at}: the excerpt is not in {code['path']} at {commit[:7]}"
         else:
-            # A folder or a submodule is not a line of code, so a Location that names only those has no file to show.
-            paths = {p for p in locations(ids, folder)
-                     if not any(blob(c, p.rstrip("/"), ("tree", "commit")) for c in (review["head"], base))}
+            # A folder or a submodule is not a line of code, so a Location that names only those has no file to
+            # show. A path that is a file at either commit still has one, whatever the other commit holds there.
+            sides = (review["head"], base)
+            paths = {p for p in locations(ids, folder) if any(blob(c, p, ("blob",)) for c in sides)
+                     or not any(blob(c, p.rstrip("/"), ("tree", "commit")) for c in sides)}
             for p in sorted(paths):
                 if blob(review["head"], p) or blob(base, p):
                     yield f"{at}: {p} is committed, so the step needs an excerpt"
