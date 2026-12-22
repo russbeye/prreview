@@ -165,6 +165,36 @@ schema. A file written before this format says `adp-pr-review/1` and uses the ol
 such as MEDIUM, DIRECT EVIDENCE, and REQUEST_CHANGES. Claude still reads such a file as an earlier
 round, but the v2 schema rejects it.
 
+### The walkthrough
+
+Claude writes a second file beside each review file, with the same name and the ending `.walk.json`.
+It orders the change into at most 7 steps, so that a screen can take you through it. The file
+holds these parts:
+
+| Part | What it tells you |
+|------|-------------------|
+| Size | How many files and lines changed, split into parts. |
+| Flow | The places in the system that the steps visit. |
+| Steps | One headline, one short explanation, and the code at that place, with the findings there. |
+| Findings | Each finding in one sentence, with a question for you and what closes it. |
+
+The size gives two separate facts for each part:
+
+- **Class** is what git proves. A file is `MOVED`, `LOCKFILE`, or `GENERATED` only when git shows it.
+  Every other file is `LEFT-TO-READ`. A file is `GENERATED` when `.gitattributes` gave it the
+  `linguist-generated` attribute before the change. Claude cannot set the class by itself.
+- **Checked** is what Claude did: `READ`, `COMPARED`, `REBUILT`, or `NOT-READ`. Each value but
+  `NOT-READ` quotes the line of the review file that records it. The check finds that line, but it
+  cannot prove that Claude read every file.
+
+A part that Claude compared or rebuilt is still in the part left to read. Do not add the two facts
+together.
+
+Before each summary, Claude runs `scripts/check_walk.py`. The check compares the counts with git, and
+it looks for each code excerpt in the reviewed commit. The review file stays the record. When the two
+files disagree, trust the review file. `examples/walkthroughs/` holds two examples, and
+`schemas/pr-walk.schema.json` gives the format.
+
 ## Answer a finding
 
 Sometimes you disagree with a finding, or you know the fact that a `QUESTION` asks for. Give your
@@ -211,7 +241,7 @@ everything it needs before it starts. Pick one of these two commands.
 project is outside `~/.claude`:
 
 ```bash
-claude -p "/prreview 42" --add-dir ~/.claude/skills/prreview --permission-mode acceptEdits --allowedTools "Read(~/.claude/skills/prreview/**)" "Bash(git:*)" "Bash(gh:*)" "Bash(ls:*)" "Bash(grep:*)" "Bash(find:*)" "Bash(head:*)" "Bash(tail:*)" "Bash(<test command>:*)" "Bash(<runtime>:*)"
+claude -p "/prreview 42" --add-dir ~/.claude/skills/prreview --permission-mode acceptEdits --allowedTools "Read(~/.claude/skills/prreview/**)" "Bash(git:*)" "Bash(gh:*)" "Bash(ls:*)" "Bash(grep:*)" "Bash(find:*)" "Bash(head:*)" "Bash(tail:*)" "Bash(python3 *prreview/scripts/check_*)" "Bash(<test command>:*)" "Bash(<runtime>:*)"
 ```
 
 Make these replacements:
@@ -336,7 +366,8 @@ The test needs no eval runs and sets its own patterns, but an invalid `PRREVIEW_
 shell stops it when it imports the grader.
 
 Run `python3 evals/test_schema.py` to test the schema's values and `scripts/check_review.py`, and
-`python3 evals/test_spelling.py` to find an older spelling left in the skill's own text. Run
+`python3 evals/test_walk.py` to test the walkthrough schema, `scripts/check_walk.py`, and the two
+examples. Run `python3 evals/test_spelling.py` to find an older spelling left in the skill's own text. Run
 `python3 evals/test_fixtures.py` to check that every fixture audit log ends each phase with the gate
 slot that the installed ADP skill's `references/gate-slots.md` gives. It skips when the ADP skill is
 not installed.

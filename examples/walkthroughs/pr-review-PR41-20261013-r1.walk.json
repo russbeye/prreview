@@ -1,0 +1,317 @@
+{
+  "schema": "adp-pr-walk/1",
+  "review": "pr-review-PR41-20261013-r1.md",
+  "size": {
+    "files": 4,
+    "lines": 56,
+    "parts": [
+      {
+        "name": "Index builder and lint",
+        "class": "LEFT-TO-READ",
+        "paths": [
+          "scripts/adp-index-builder-lib.js"
+        ],
+        "files": 1,
+        "lines": 20,
+        "checked": "READ",
+        "support": {
+          "round": 1,
+          "quote": "every changed line read"
+        }
+      },
+      {
+        "name": "Shared theme",
+        "class": "LEFT-TO-READ",
+        "paths": [
+          "scripts/adp-theme.css"
+        ],
+        "files": 1,
+        "lines": 1,
+        "checked": "READ",
+        "support": {
+          "round": 1,
+          "quote": "every changed line read"
+        }
+      },
+      {
+        "name": "Tests",
+        "class": "LEFT-TO-READ",
+        "paths": [
+          "scripts/tests/index-builder.test.js",
+          "scripts/tests/parser-render.test.js"
+        ],
+        "files": 2,
+        "lines": 35,
+        "checked": "READ",
+        "support": {
+          "round": 1,
+          "quote": "every changed line read"
+        }
+      }
+    ]
+  },
+  "flow": {
+    "boxes": [
+      {
+        "id": "harvest",
+        "label": "Ledger harvest",
+        "changed": true
+      },
+      {
+        "id": "lint",
+        "label": "Dead-anchor lint",
+        "changed": true
+      },
+      {
+        "id": "contract",
+        "label": "Index contract text",
+        "changed": false
+      },
+      {
+        "id": "builder",
+        "label": "Index builder",
+        "changed": false
+      },
+      {
+        "id": "lint-test",
+        "label": "Lint test",
+        "changed": true
+      },
+      {
+        "id": "link-test",
+        "label": "Link scheme test",
+        "changed": true
+      },
+      {
+        "id": "theme",
+        "label": "Page theme",
+        "changed": true
+      }
+    ],
+    "edges": [
+      {
+        "from": "harvest",
+        "to": "lint",
+        "label": "anchors after a closure"
+      },
+      {
+        "from": "harvest",
+        "to": "builder",
+        "label": "all anchors and closures"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "headline": "On a closed watch, the lint flags only an anchor after the closure",
+      "explanation": "An anchor is a ledger line that gives a watch a new date. SWEEP-001 DL-020 refuses every anchor on a closed watch, whatever the line order. No Decision Log entry or ruling line records the new order rule.",
+      "boxes": [
+        "harvest",
+        "lint"
+      ],
+      "findings": [
+        "PR-ADP-001"
+      ],
+      "code": {
+        "path": "scripts/adp-index-builder-lib.js",
+        "side": "RIGHT",
+        "line": 547,
+        "text": [
+          "      for (const id of led.anchors.keys()){",
+          "        if (wids.has(id) && (anchored.has(id) || led.lateAnchors.has(id))) add(id, \"dead-anchor\");",
+          "      }"
+        ]
+      }
+    },
+    {
+      "headline": "The index contract still states the old rule",
+      "explanation": "The contract says that a closure record ends the watch, and it names no line order. A reader expects a dead-anchor advisory on every anchored closed watch. The head raises none for eight watches in the corpus.",
+      "boxes": [
+        "contract"
+      ],
+      "findings": [
+        "PR-ADP-001"
+      ],
+      "code": {
+        "path": "references/adp-index-1.md",
+        "side": "RIGHT",
+        "line": 292,
+        "text": [
+          "record (contradiction), a landed anchor record that cannot honestly move its watch — the row",
+          "already anchors it, or a closure record has ended it (dead-anchor), closure intent on a known"
+        ]
+      }
+    },
+    {
+      "headline": "The index drops an earlier anchor, and the lint stays silent",
+      "explanation": "The builder still refuses every anchor when the watch has a closure record. An anchor written before the closure never reaches the index, and no advisory names the lost date.",
+      "boxes": [
+        "builder",
+        "lint"
+      ],
+      "findings": [
+        "PR-COR-001"
+      ],
+      "code": {
+        "path": "scripts/adp-index-builder-lib.js",
+        "side": "RIGHT",
+        "line": 391,
+        "text": [
+          "        const c = ledger.closures.get(w.wid);",
+          "        const a = ledger.anchors.get(w.wid);",
+          "        if (a && !w.anchored && !c){ w.due = a; w.anchored = true; }",
+          "        if (c){ w.closed = c.closed; w.outcome = c.outcome; }",
+          "      }"
+        ]
+      }
+    },
+    {
+      "headline": "The new lint test fails without the change",
+      "explanation": "The base code returns dead-anchor for this test's input. The test therefore fails before the change.",
+      "boxes": [
+        "lint-test"
+      ],
+      "support": {
+        "round": 1,
+        "quote": "so the new test fails before the change"
+      },
+      "code": {
+        "path": "scripts/tests/index-builder.test.js",
+        "side": "RIGHT",
+        "line": 270,
+        "text": [
+          "test(\"a watch re-anchored and then closed raises nothing\", () => {",
+          "  assert.deepEqual(builder.lintCorpus(lintLog([",
+          "    \"- **OT-1 RE-ANCHORED 2026-09-01 → 2026-10-12.** The window gains its date.\", \"\",",
+          "    \"## Ledger — later sweep\", \"\",",
+          "    \"- **OT-1 CLOSED 2026-10-13 → VALIDATED.** The window ended quiet.\"",
+          "  ])), []);",
+          "});"
+        ]
+      }
+    },
+    {
+      "headline": "The encoded link test catches a lost escape",
+      "explanation": "The review rendered each of the eleven spellings at the head. A trial edit that drops the & escape makes the new test fail.",
+      "boxes": [
+        "link-test"
+      ],
+      "support": {
+        "round": 1,
+        "quote": "each of the eleven spellings rendered at the head, and a scratch-worktree mutation that drops the `&` escape in `esc` makes the new test fail"
+      },
+      "code": {
+        "path": "scripts/tests/parser-render.test.js",
+        "side": "RIGHT",
+        "line": 159,
+        "text": [
+          "test(\"percent-encoded and entity-encoded scheme spellings stay inert\", () => {",
+          "  for (const url of [\"javascript%3Aalert(1)\", \"java%73cript:alert(1)\", \"%6Aavascript:alert(1)\",",
+          "                     \"jav&#97;script:alert(1)\", \"&#106;avascript:alert(1)\", \"jav&#x61;script:alert(1)\",",
+          "                     \"javascript&#58;alert(1)\", \"javascript&#x3A;alert(1)\", \"javascript&colon;alert(1)\",",
+          "                     \"java&Tab;script:alert(1)\", \"data&#58;text/html,x\"]) {",
+          "    const href = browserHref(inline(\"[x](\" + url + \")\"));",
+          "    if (href === null) continue;",
+          "    const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(href);",
+          "    assert.ok(!scheme || [\"http\", \"https\", \"mailto\"].includes(scheme[1].toLowerCase()),",
+          "      url + \" must not reach the browser as \" + href);",
+          "  }",
+          "});"
+        ]
+      }
+    },
+    {
+      "headline": "No test stops the body clip from coming back",
+      "explanation": "The change removes this line under the AV-002 DL-003 ruling. No test reads the body rule of the theme. A later edit can restore the line, and the suite still passes.",
+      "boxes": [
+        "theme"
+      ],
+      "findings": [
+        "PR-TST-001"
+      ],
+      "code": {
+        "path": "scripts/adp-theme.css",
+        "side": "LEFT",
+        "line": 47,
+        "text": [
+          "  overflow-x:hidden;"
+        ]
+      }
+    }
+  ],
+  "findings": [
+    {
+      "id": "PR-ADP-001",
+      "says": "The lint reverses two validated decisions and the index contract text, and no ruling records the change.",
+      "asks": "Will you record the ruling on anchor order, and update the contract and the ledger-integrity pack to match?",
+      "closes": "A Decision Log entry records the ruling, ledger lines close DL-019 and DL-020, and the contract and the pack name the line order.",
+      "comparison": {
+        "columns": [
+          "Source",
+          "Anchor before the closure"
+        ],
+        "rows": [
+          {
+            "cells": [
+              "SWEEP-001 DL-020",
+              "dead-anchor"
+            ]
+          },
+          {
+            "cells": [
+              "Lint at the base",
+              "dead-anchor"
+            ]
+          },
+          {
+            "cells": [
+              "Lint at the head",
+              "no advisory"
+            ],
+            "wrong": [
+              1
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "PR-COR-001",
+      "says": "The index discards the date of a watch that was re-anchored and then closed, and the lint no longer reports it.",
+      "asks": "Should the builder apply an anchor that precedes the closure, or should the lint keep flagging it?",
+      "closes": "The lint and the builder apply one rule, and tests cover an anchor before the closure and an anchor after it.",
+      "comparison": {
+        "columns": [
+          "OT-1, re-anchored then closed",
+          "At the base",
+          "At the head"
+        ],
+        "rows": [
+          {
+            "cells": [
+              "Date in the index",
+              "null",
+              "null"
+            ]
+          },
+          {
+            "cells": [
+              "Lint result",
+              "dead-anchor",
+              "no advisory"
+            ],
+            "wrong": [
+              2
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "PR-TST-001",
+      "says": "The suite passes whether or not the body rule clips sideways overflow, so the clip can return unnoticed.",
+      "asks": "Will you add a test that the body rule in adp-theme.css sets no overflow-x and no overflow?",
+      "closes": "A stylesheet test asserts that body sets no overflow, and it fails when the declaration is put back."
+    }
+  ]
+}

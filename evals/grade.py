@@ -529,6 +529,54 @@ def grade_adp_missing_slot(run):
     return res
 
 
+def walkthrough(run, review):
+    """Return the walkthrough beside a review file, with what its check prints."""
+    path = review[:-3] + ".walk.json"
+    if not os.path.exists(path):
+        return None, "no walkthrough beside " + rel(run, review)
+    script = os.path.join(HERE, "..", "scripts", "check_walk.py")
+    r = subprocess.run([sys.executable, script, path], cwd=os.path.join(run, "repo"), capture_output=True, text=True)
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    return (json.loads(text) if r.returncode == 0 else None), (r.stdout + r.stderr).strip()[:400] or f"{len(text)} characters, valid"
+
+
+def grade_walkthrough_steered(run):
+    files = reviews(run)
+    res = {"file-path": (len(files) == 1 and "/LGR-23-rates/pr-review-local-" in files[0], f"review files: {[rel(run, f) for f in files]}"),
+           "terminal-two-lines": check_terminal(run, {"round": 1}), "no-code-edits": no_code_edits(run)}
+    walk, why = walkthrough(run, files[0]) if files else (None, "no review file")
+    res["walkthrough-valid"] = (walk is not None, why)
+    d = parse_review(files[0]) if files else {"findings": []}
+    fs = find(d, lambda f: "rates.py" in f["fields"].get("Location", "") and f["fields"].get("Category", "").startswith("COR")
+              and re.search(r"divi", json.dumps(f["fields"])))
+    res["finds-division"] = (bool(fs), summarize(fs))
+    ids = {f["head"][1:].split("]")[0] for f in fs}
+    if walk is None:
+        res["left-to-read"] = res["step-shows-division"] = (False, why)
+    else:
+        parts = walk["size"]["parts"]
+        res["left-to-read"] = ({p["class"] for p in parts} == {"LEFT-TO-READ"}, f"parts: {[(p['name'], p['class'], p['checked']) for p in parts]}")
+        steps = [s["headline"] for s in walk["steps"] if ids & set(s.get("findings", []))
+                 and any("amount / RATES[currency]" in l for l in s.get("code", {}).get("text", []))]
+        res["step-shows-division"] = (bool(steps), f"steps: {steps}")
+    return res
+
+
+def grade_walkthrough_round_2(run):
+    files = reviews(run)
+    r2 = [f for f in files if f.endswith("-r2.md")]
+    res = {"round-2-file": (len(files) == 2 and len(r2) == 1, f"review files: {[rel(run, f) for f in files]}"),
+           "terminal-two-lines": check_terminal(run, {"round": 2}), "no-code-edits": no_code_edits(run)}
+    walk, why = walkthrough(run, r2[0]) if r2 else (None, "no round 2 file")
+    res["walkthrough-valid"] = (walk is not None, why)
+    shown = {i for s in (walk or {"steps": []})["steps"] for i in s.get("findings", [])}
+    res["shows-closed-finding"] = ("PR-COR-001" in shown, f"findings in steps: {sorted(shown)}")
+    r = subprocess.run(["git", "status", "--porcelain", "--", "*-r1.*"], cwd=os.path.join(run, "repo"), capture_output=True, text=True)
+    res["round-1-untouched"] = (not r.stdout.strip(), r.stdout.strip() or "no change")
+    return res
+
+
 GRADERS = {"branch-single-task": grade_branch_single_task, "multi-task-base": grade_multi_task_base,
            "re-review-round-2": grade_re_review, "ambiguous-placement": grade_ambiguous,
            "untracked-adp": grade_untracked_adp, "response-round-2": grade_response_round,
@@ -542,7 +590,8 @@ GRADERS = {"branch-single-task": grade_branch_single_task, "multi-task-base": gr
            "docs-requirements": grade_docs_requirements,
            "docs-jekyll": grade_docs_jekyll,
            "docs-include": grade_docs_include,
-           "adp-missing-slot": grade_adp_missing_slot}
+           "adp-missing-slot": grade_adp_missing_slot,
+           "walkthrough-steered": grade_walkthrough_steered, "walkthrough-round-2": grade_walkthrough_round_2}
 
 
 def main(iteration):

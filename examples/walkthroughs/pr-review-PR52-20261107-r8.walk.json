@@ -1,0 +1,385 @@
+{
+  "schema": "adp-pr-walk/1",
+  "review": "pr-review-PR52-20261107-r8.md",
+  "size": {
+    "files": 58,
+    "lines": 32998,
+    "parts": [
+      {
+        "name": "Package lockfile",
+        "class": "LOCKFILE",
+        "paths": [
+          "package-lock.json"
+        ],
+        "files": 1,
+        "lines": 1951,
+        "checked": "NOT-READ"
+      },
+      {
+        "name": "Screen text baseline",
+        "class": "LEFT-TO-READ",
+        "paths": [
+          "scripts/tests/fixtures/screen-baseline.json"
+        ],
+        "files": 1,
+        "lines": 22293,
+        "checked": "REBUILT",
+        "support": {
+          "round": 7,
+          "quote": "writes a file byte-identical to the committed baseline"
+        }
+      },
+      {
+        "name": "Six libraries, old and new files",
+        "class": "LEFT-TO-READ",
+        "paths": [
+          "src/lib/*.ts",
+          "scripts/adp-*-lib.js"
+        ],
+        "files": 12,
+        "lines": 8033,
+        "checked": "COMPARED",
+        "support": {
+          "round": 7,
+          "quote": "All top-level statements match in all six."
+        }
+      },
+      {
+        "name": "Launcher and install guard",
+        "class": "LEFT-TO-READ",
+        "paths": [
+          "scripts/adp-launch.mts",
+          "scripts/adp-runtime.mts",
+          "scripts/tests/global-setup.mts",
+          "scripts/tests/launch.test.mts"
+        ],
+        "files": 4,
+        "lines": 252,
+        "checked": "READ",
+        "support": {
+          "round": 8,
+          "quote": "I read the round 7 fix commit in full"
+        }
+      },
+      {
+        "name": "Other code, tests, pages, and docs",
+        "class": "LEFT-TO-READ",
+        "paths": "REST",
+        "files": 40,
+        "lines": 469,
+        "checked": "READ",
+        "support": {
+          "round": 7,
+          "quote": "I read the full diff outside the lockfile and the baseline JSON"
+        }
+      }
+    ]
+  },
+  "flow": {
+    "boxes": [
+      {
+        "id": "libs",
+        "label": "Six libraries",
+        "changed": true
+      },
+      {
+        "id": "launcher",
+        "label": "Launcher build lock",
+        "changed": true
+      },
+      {
+        "id": "setup",
+        "label": "Suite setup",
+        "changed": true
+      },
+      {
+        "id": "guard",
+        "label": "requireInstall()",
+        "changed": true
+      },
+      {
+        "id": "guard-test",
+        "label": "Install-guard test",
+        "changed": true
+      },
+      {
+        "id": "validator",
+        "label": "Prompt validator",
+        "changed": true
+      },
+      {
+        "id": "log",
+        "label": "Audit log",
+        "changed": false
+      }
+    ],
+    "edges": [
+      {
+        "from": "setup",
+        "to": "guard",
+        "label": "calls, with no test on it"
+      },
+      {
+        "from": "guard-test",
+        "to": "guard",
+        "label": "calls directly"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "headline": "The six libraries keep their code in the move to TypeScript",
+      "explanation": "Round 7 compared the old and new files with the types removed. All top-level statements match in all six. Only the export tails differ, such as this old one.",
+      "boxes": [
+        "libs"
+      ],
+      "support": {
+        "round": 7,
+        "quote": "The only differences are the UMD export tails."
+      },
+      "code": {
+        "path": "scripts/adp-derive-lib.js",
+        "side": "LEFT",
+        "line": 376,
+        "text": [
+          "  if (isNode){ module.exports = ADPDeriveLib; }",
+          "  else { global.ADPDeriveLib = ADPDeriveLib; }",
+          "})(typeof globalThis !== \"undefined\" ? globalThis : this);"
+        ]
+      }
+    },
+    {
+      "headline": "A stale build lock no longer hangs every launch",
+      "explanation": "The launcher waits only while the lock's holder lives and the lock is younger than 300 s. It prints one waiting line. The stale-lock and live-lock tests time out on the old launcher and pass at the head.",
+      "boxes": [
+        "launcher"
+      ],
+      "findings": [
+        "PR-COR-002"
+      ],
+      "code": {
+        "path": "scripts/adp-launch.mts",
+        "side": "RIGHT",
+        "line": 134,
+        "text": [
+          "        let text = \"\", age = 0;",
+          "        try { text = fs.readFileSync(lock, \"utf8\"); age = Date.now() - fs.statSync(lock).mtimeMs; } catch { continue; }",
+          "        // A pid of 0 would probe our own process group and always answer.",
+          "        const holder = Number(text);",
+          "        if (holder > 0 && alive(holder) && age < LOCK_MS){",
+          "          if (!told) process.stderr.write(\"adp-launch: waiting for another launcher to install or build\\n\");",
+          "          told = true;",
+          "          await sleep(200);",
+          "          continue;",
+          "        }",
+          "        removeIfSame(lock, text);",
+          "      }"
+        ]
+      }
+    },
+    {
+      "headline": "Setup refuses a stale install, but no test covers that call",
+      "explanation": "With a touched lockfile, the suite exited 1 with \"Run npm ci\" and the install did not change. The new test calls requireInstall() directly, so it stays green if setup() drops this call.",
+      "boxes": [
+        "setup",
+        "guard"
+      ],
+      "findings": [
+        "PR-TST-002",
+        "PR-TST-004"
+      ],
+      "code": {
+        "path": "scripts/tests/global-setup.mts",
+        "side": "RIGHT",
+        "line": 16,
+        "text": [
+          "  // Vitest 5 crashes on a source map when it prints an error thrown here,",
+          "  // and the developer sees that crash in place of our message. So we print",
+          "  // the message and exit ourselves.",
+          "  try { requireInstall(SKILL_DIR); }",
+          "  catch (e) { process.stderr.write((e as Error).message + \"\\n\"); process.exit(1); }",
+          "  await build({logLevel: \"warn\"});",
+          "}"
+        ]
+      }
+    },
+    {
+      "headline": "The new install-guard test fails on macOS and Windows CI",
+      "explanation": "The test sets the install record to new Date(), which has only millisecond precision. The record is then often older than the lockfile, and the last requireInstall(dir) throws. Five of 12 CI jobs fail on this test.",
+      "boxes": [
+        "guard-test",
+        "guard"
+      ],
+      "findings": [
+        "PR-TST-003"
+      ],
+      "code": {
+        "path": "scripts/tests/launch.test.mts",
+        "side": "RIGHT",
+        "line": 336,
+        "text": [
+          "test(\"the suite's setup refuses a checkout whose install is older than its lockfile\", () => {",
+          "  const dir = fs.mkdtempSync(path.join(sandbox, \"install-\"));",
+          "  fs.mkdirSync(path.join(dir, \"node_modules\"));",
+          "  const record = path.join(dir, \"node_modules\", \".package-lock.json\"), lockfile = path.join(dir, \"package-lock.json\");",
+          "  fs.writeFileSync(record, \"{}\");",
+          "  fs.writeFileSync(lockfile, \"{}\");",
+          "  const then = new Date(Date.now() - 60_000);",
+          "  fs.utimesSync(record, then, then);",
+          "  assert.throws(() => requireInstall(dir), /Run npm ci/);",
+          "  fs.utimesSync(record, new Date(), new Date());",
+          "  requireInstall(dir);",
+          "});"
+        ]
+      }
+    },
+    {
+      "headline": "The Pre-Mortem Report names the right validator line again",
+      "explanation": "The report gave line 49 for this check, and the check sits at line 46. The report now reads line 46, and a dated note records the move.",
+      "boxes": [
+        "validator",
+        "log"
+      ],
+      "findings": [
+        "PR-ADP-010"
+      ],
+      "code": {
+        "path": "scripts/validate-prompt.mts",
+        "side": "RIGHT",
+        "line": 46,
+        "text": [
+          "  if (issues.length && Object.keys(doc as object).length){",
+          "    process.stderr.write(`error: ${file} uses YAML outside the supported subset:\\n`);",
+          "    for (const i of issues) process.stderr.write(`  - ${i}\\n`);",
+          "    return 2;",
+          "  }"
+        ]
+      }
+    },
+    {
+      "headline": "The log's old counts are fixed, and one new count is wrong",
+      "explanation": "The log now has pass thresholds for each CI leg and 89 inspector states. The new note on DL-028 says round 7 adds 5 tests, and the head adds 4.",
+      "boxes": [
+        "log"
+      ],
+      "findings": [
+        "PR-ADP-009",
+        "PR-ADP-011",
+        "PR-ADP-012"
+      ],
+      "no_code": "NOT-COMMITTED"
+    },
+    {
+      "headline": "The stage 3 summaries leave out DL-041 and DL-042",
+      "explanation": "DL-042 is open and assumes that no prepare step runs longer than 300 s. The three stage 3 summary sections do not name it, so a reader misses a limit that ships unproven.",
+      "boxes": [
+        "log"
+      ],
+      "findings": [
+        "PR-ADP-013"
+      ],
+      "no_code": "NOT-COMMITTED"
+    }
+  ],
+  "findings": [
+    {
+      "id": "PR-COR-002",
+      "says": "A killed launcher left its lock behind, and a later launch hung with no message when another process had the same pid.",
+      "closes": "The launcher waits only while the holder lives and the lock is younger than 300 s, and it says once that it waits."
+    },
+    {
+      "id": "PR-TST-002",
+      "says": "The launch tests could run npm ci in the checkout that the suite was loading from.",
+      "closes": "The suite's setup refuses a stale install before Vitest loads a test file."
+    },
+    {
+      "id": "PR-TST-004",
+      "says": "The regression test checks the install guard but not the setup's call to it.",
+      "asks": "Should a test fail when setup() no longer refuses a stale install?",
+      "closes": "A test fails when the requireInstall(SKILL_DIR) call is removed from setup()."
+    },
+    {
+      "id": "PR-TST-003",
+      "says": "The new test sets a file time with millisecond precision, so the install record is often older than the lockfile and the test fails.",
+      "asks": "Should the test set the install record clearly later than the lockfile, for example by one second?",
+      "closes": "installed() is true in every iteration of a tight loop of the test's file steps, and all twelve CI jobs pass at the fixed head.",
+      "comparison": {
+        "columns": [
+          "Install record time",
+          "Lockfile time",
+          "installed() should be",
+          "installed() is"
+        ],
+        "rows": [
+          {
+            "cells": [
+              "1794064855276",
+              "1794064855276.3562",
+              "true",
+              "false"
+            ],
+            "wrong": [
+              3
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "PR-ADP-010",
+      "says": "The Pre-Mortem Report gave line 49 for a validator check that sits at line 46.",
+      "closes": "The report reads line 46, a dated note records the move, and every anchor prints its hinted line at the head."
+    },
+    {
+      "id": "PR-ADP-009",
+      "says": "DL-028's alarm fired at fewer than 723 passed tests, and healthy Windows CI legs pass 722. OT-MC012-6 had no ruling.",
+      "closes": "The notes give thresholds of 724 and 722, and a ledger section records russbeye's ruling on OT-MC012-6."
+    },
+    {
+      "id": "PR-ADP-011",
+      "says": "DL-030 counted 90 inspector states where the baseline holds 89, and DL-040 missed four uses of any in the scripts.",
+      "closes": "Status notes give 89 inspector states and limit the claim of one any to the six libraries."
+    },
+    {
+      "id": "PR-ADP-012",
+      "says": "The DL-028 note predicts one more passing test on each platform than the head can give.",
+      "asks": "Should a dated note on DL-028 give 4 new tests, with 728 and 726 passed?",
+      "closes": "A dated note on DL-028 gives 4 tests, 728, and 726, and the first green CI run after the PR-TST-003 fix matches it.",
+      "comparison": {
+        "columns": [
+          "Platform",
+          "Should be",
+          "The note says"
+        ],
+        "rows": [
+          {
+            "cells": [
+              "Linux and macOS",
+              "728 passed",
+              "729 passed"
+            ],
+            "wrong": [
+              2
+            ]
+          },
+          {
+            "cells": [
+              "Windows",
+              "726 passed",
+              "727 passed"
+            ],
+            "wrong": [
+              2
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "PR-ADP-013",
+      "says": "Three stage 3 summary sections do not name DL-041 or DL-042, and DL-042 is open with an assumption that no test can check.",
+      "asks": "Should each of the three sections get a dated note that names DL-041 and DL-042?",
+      "closes": "A dated note in each of the three sections names both entries, and a grep finds DL-042 in each."
+    }
+  ]
+}
