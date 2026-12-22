@@ -510,6 +510,14 @@ class Walk(unittest.TestCase):
         self.r1["steps"][0]["code"]["path"] = "../x.py"
         self.one(self.r1, "steps[1]", "../x.py is not in commit")
 
+    def test_a_name_that_starts_with_two_dots_is_inside(self):
+        # Only a first name that is exactly .. leaves the repository. Every check reads a path through blob.
+        sh(self.repo, "checkout", "-q", "-b", "dots", self.h2)
+        head = put(self.repo, {"..data/x.py": "d = 1\n"})
+        sh(self.repo, "checkout", "-q", "later")
+        self.assertIsNotNone(check_walk.blob(head, "..data/x.py"))
+        self.assertIsNone(check_walk.blob(head, "../data/x.py"))
+
     def test_no_code_only_where_no_code_exists(self):
         step = self.r1["steps"][0]
         code = step.pop("code")

@@ -209,7 +209,7 @@ def plain_count(pair):
 def blob(commit, path, kind="blob"):
     """Return the id of path at commit, or None when the commit holds no such entry of that kind."""
     # Git rejects a path outside the repository, and no commit can hold one.
-    if os.path.isabs(path) or os.path.normpath(path).startswith(".."):
+    if os.path.isabs(path) or os.path.normpath(path).split("/")[0] == "..":
         return None
     for row in git("ls-tree", "--full-tree", "-z", commit, "--", ":(literal)" + path).split("\0")[:-1]:
         meta, name = row.split("\t", 1)
