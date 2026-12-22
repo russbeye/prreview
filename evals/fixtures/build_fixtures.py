@@ -1133,8 +1133,8 @@ def build_walkthrough_round_2(repo):
     build_re_review(repo)
     write(repo, ".adp/LGR-04-balance/pr-review-local-20261010-r1.walk.json", json.dumps({
         "schema": "adp-pr-walk/1", "review": "pr-review-local-20261010-r1.md",
-        "size": {"files": 2, "lines": 60, "parts": [
-            {"name": "All", "class": "LEFT-TO-READ", "paths": "REST", "files": 2, "lines": 60, "checked": "NOT-READ"}]},
+        "size": {"files": 2, "lines": 82, "parts": [
+            {"name": "All", "class": "LEFT-TO-READ", "paths": "REST", "files": 2, "lines": 82, "checked": "NOT-READ"}]},
         "flow": {"boxes": [{"id": "balance", "label": "balance()", "changed": True}], "edges": []},
         "steps": [{"headline": "balance() ignores withdrawals", "explanation": "The sum keeps only positive amounts.",
                    "boxes": ["balance"], "findings": ["PR-COR-001"],

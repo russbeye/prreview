@@ -495,6 +495,21 @@ class Walk(unittest.TestCase):
             with open(path, "w", encoding="utf8") as f:
                 f.write(old)
 
+    def test_a_location_outside_the_repository_is_not_committed(self):
+        path = os.path.join(self.task, R1 + ".md")
+        with open(path, encoding="utf8") as f:
+            old = f.read()
+        try:
+            for outside in ("../other/x.md:3", "/etc/hosts"):
+                with open(path, "w", encoding="utf8") as f:
+                    f.write(old.replace("`.adp/t/audit-log.md`", f"`{outside}`"))
+                self.assertEqual(self.check(self.r1), [], outside)
+        finally:
+            with open(path, "w", encoding="utf8") as f:
+                f.write(old)
+        self.r1["steps"][0]["code"]["path"] = "../x.py"
+        self.one(self.r1, "steps[1]", "../x.py is not in commit")
+
     def test_no_code_only_where_no_code_exists(self):
         step = self.r1["steps"][0]
         code = step.pop("code")
@@ -567,6 +582,21 @@ class Walk(unittest.TestCase):
             self.assertEqual(check_walk.check_file(os.path.join(self.task, R1 + ".walk.json")), [])
         finally:
             os.chdir(self.repo)
+
+
+class Fixtures(unittest.TestCase):
+    def test_the_seeded_round_1_walkthrough_passes_its_check(self):
+        sys.path.insert(0, os.path.join(HERE, "fixtures"))
+        import build_fixtures
+        old = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            build_fixtures.build_walkthrough_round_2(tmp)
+            os.chdir(tmp)
+            try:
+                found = check_walk.check_file(".adp/LGR-04-balance/pr-review-local-20261010-r1.walk.json")
+            finally:
+                os.chdir(old)
+        self.assertEqual(found, [])
 
 
 class Samples(unittest.TestCase):
