@@ -206,14 +206,17 @@ def plain_count(pair):
     return int(added) + int(removed)
 
 
-def blob(commit, path, kind="blob"):
-    """Return the id of path at commit, or None when the commit holds no such entry of that kind."""
+def blob(commit, path, kinds=("blob", "commit")):
+    """Return the id of path at commit, or None when the commit holds no such entry of those kinds.
+
+    A submodule is an entry of kind commit, and its id changes when the PR moves it.
+    """
     # Git rejects a path outside the repository, and no commit can hold one.
     if os.path.isabs(path) or os.path.normpath(path).split("/")[0] == "..":
         return None
     for row in git("ls-tree", "--full-tree", "-z", commit, "--", ":(literal)" + path).split("\0")[:-1]:
         meta, name = row.split("\t", 1)
-        if name == path and meta.split(" ")[1] == kind:
+        if name == path and meta.split(" ")[1] in kinds:
             return meta.split(" ")[2]
     return None
 
@@ -364,7 +367,7 @@ def check_steps(walk, review, folder, support):
         if "code" in step:
             code = step["code"]
             commit = review["head"] if code["side"] == "RIGHT" else base
-            found = blob(commit, code["path"])
+            found = blob(commit, code["path"], ("blob",))
             lines = git("cat-file", "blob", found).replace("\r\n", "\n").split("\n") if found else []
             n = len(code["text"])
             if not found:
@@ -372,9 +375,9 @@ def check_steps(walk, review, folder, support):
             elif not any("".join(code["text"])) or not any(lines[k:k + n] == code["text"] for k in range(len(lines) - n + 1)):
                 yield f"{at}: the excerpt is not in {code['path']} at {commit[:7]}"
         else:
-            # A folder is not a line of code, so a Location that names only a folder has no file to show.
+            # A folder or a submodule is not a line of code, so a Location that names only those has no file to show.
             paths = {p for p in locations(ids, folder)
-                     if not any(blob(c, p.rstrip("/"), "tree") for c in (review["head"], base))}
+                     if not any(blob(c, p.rstrip("/"), ("tree", "commit")) for c in (review["head"], base))}
             for p in sorted(paths):
                 if blob(review["head"], p) or blob(base, p):
                     yield f"{at}: {p} is committed, so the step needs an excerpt"

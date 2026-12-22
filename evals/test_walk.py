@@ -518,6 +518,37 @@ class Walk(unittest.TestCase):
         self.assertIsNotNone(check_walk.blob(head, "..data/x.py"))
         self.assertIsNone(check_walk.blob(head, "../data/x.py"))
 
+    def test_a_submodule_is_committed_and_has_no_code(self):
+        # A submodule is listed as a commit, not a blob. A moved one must fail an old citation.
+        sh(self.repo, "checkout", "-q", "-b", "moving", self.h2)
+        os.makedirs(os.path.join(self.repo, "sub"), exist_ok=True)
+        heads = []
+        for commit in (self.h1, self.h2, self.h2):
+            sh(self.repo, "update-index", "--add", "--cacheinfo", f"160000,{commit},sub")
+            heads.append(put(self.repo, {"src/c.py": f"c = {len(heads)}\n"}))
+        sh(self.repo, "checkout", "-q", "later")
+        folder = os.path.join(self.task, "moving")
+        os.makedirs(folder, exist_ok=True)
+        rounds = {}
+        for k, head in enumerate(heads, 1):
+            rounds[k] = os.path.join(folder, f"pr-review-PR8-2026120{k}-r{k}.md")
+            with open(rounds[k], "w", encoding="utf8") as f:
+                f.write(REVIEW.format(head=head, base=self.base, k=k, prior="", opened="PR-MNT-001", closed="—",
+                                      carried="—", rows="", findings=entry("PR-MNT-001", "`sub`")))
+        cite = lambda old, now: list(check_walk.check_support(
+            "part", {"round": old, "quote": f"I read the full diff of round {old}"}, ["sub"], now, rounds,
+            check_walk.read_review(rounds[now])))
+        self.assertEqual(cite(1, 2), ["part: sub changed after round 1"])
+        self.assertEqual(cite(2, 3), [])
+        walk = {"flow": {"boxes": [{"id": "s", "label": "s", "changed": True}]},
+                "steps": [{"headline": "h", "boxes": ["s"], "findings": ["PR-MNT-001"], "no_code": "NO-LOCATION"}],
+                "findings": [{"id": "PR-MNT-001", "says": "s", "asks": "a"}]}
+        review = check_walk.read_review(rounds[3])
+        self.assertEqual(list(check_walk.check_steps(walk, review, folder, None)), [])
+        walk["steps"][0]["no_code"] = "NOT-COMMITTED"
+        self.assertEqual(list(check_walk.check_steps(walk, review, folder, None)),
+                         ["steps[1] 'h': no_code must be NO-LOCATION"])
+
     def test_no_code_only_where_no_code_exists(self):
         step = self.r1["steps"][0]
         code = step.pop("code")

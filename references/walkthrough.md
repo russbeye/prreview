@@ -117,7 +117,7 @@ verdict by itself, so neither one is a step.
   credential.
 - `no_code` replaces `code` only when a finding has no code in git. Use `NOT-COMMITTED` when its
   **Location** names only files that the PR does not commit, such as an ignored audit log. Use
-  `NO-LOCATION` when its **Location** names no file, or names only a committed folder. The screen shows one fixed sentence that says
+  `NO-LOCATION` when its **Location** names no file, or names only a committed folder or submodule. The screen shows one fixed sentence that says
   why, so do not explain it again.
 
 ## Findings
